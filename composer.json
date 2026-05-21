@@ -1,0 +1,48 @@
+{
+    "name": "paynexus/laravel-paynexus",
+    "description": "Accept payments through PayNexus on your Laravel website. Supports M-Pesa STK Push, payment pages, webhooks, and optional Filament admin panel integration.",
+    "keywords": ["laravel", "paynexus", "payment", "mpesa", "stk-push", "filament", "payment-gateway", "kenya", "mobile-money"],
+    "license": "MIT",
+    "type": "library",
+    "authors": [
+        {
+            "name": "PayNexus",
+            "email": "support@paynexus.co.ke",
+            "homepage": "https://www.paynexus.co.ke"
+        }
+    ],
+    "homepage": "https://www.paynexus.co.ke",
+    "support": {
+        "email": "support@paynexus.co.ke",
+        "docs": "https://github.com/paynexus/laravel-paynexus/blob/main/README.md",
+        "source": "https://github.com/paynexus/laravel-paynexus",
+        "issues": "https://github.com/paynexus/laravel-paynexus/issues"
+    },
+    "require": {
+        "php": "^8.2",
+        "illuminate/support": "^11.0|^12.0",
+        "illuminate/http": "^11.0|^12.0"
+    },
+    "require-dev": {
+        "orchestra/testbench": "^9.0|^10.0"
+    },
+    "suggest": {
+        "filament/filament": "Optional: For admin panel integration with resources and widgets (^3.0|^5.0)"
+    },
+    "autoload": {
+        "psr-4": {
+            "PayNexus\\": "src/"
+        }
+    },
+    "extra": {
+        "laravel": {
+            "providers": [
+                "PayNexus\\PayNexusServiceProvider"
+            ],
+            "aliases": {
+                "PayNexus": "PayNexus\\Facades\\PayNexus"
+            }
+        }
+    },
+    "minimum-stability": "stable"
+}

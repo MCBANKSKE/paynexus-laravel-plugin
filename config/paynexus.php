@@ -1,0 +1,79 @@
+<?php
+
+return [
+    /*
+    |--------------------------------------------------------------------------
+    | PayNexus API Credentials
+    |--------------------------------------------------------------------------
+    |
+    | Your PayNexus API keys. Get these from your merchant dashboard at
+    | https://www.paynexus.co.ke/merchant/merchant-api-keys
+    |
+    */
+    'api_key' => env('PAYNEXUS_API_KEY', ''),
+    'secret_key' => env('PAYNEXUS_SECRET_KEY', ''),
+
+    /*
+    |--------------------------------------------------------------------------
+    | Base URL
+    |--------------------------------------------------------------------------
+    |
+    | The PayNexus API base URL. Change this only if you're using a
+    | self-hosted or staging instance.
+    |
+    */
+    'base_url' => env('PAYNEXUS_BASE_URL', 'https://www.paynexus.co.ke'),
+
+    /*
+    |--------------------------------------------------------------------------
+    | Default Currency
+    |--------------------------------------------------------------------------
+    */
+    'currency' => env('PAYNEXUS_CURRENCY', 'KES'),
+
+    /*
+    |--------------------------------------------------------------------------
+    | Webhook Configuration
+    |--------------------------------------------------------------------------
+    */
+    'webhook' => [
+        'secret' => env('PAYNEXUS_WEBHOOK_SECRET', ''),
+        'path' => '/paynexus/webhook',
+        'tolerance' => 300, // seconds
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Payment Page
+    |--------------------------------------------------------------------------
+    |
+    | Enable the built-in payment page route at /paynexus/pay
+    |
+    */
+    'payment_page' => [
+        'enabled' => true,
+        'route_prefix' => 'paynexus',
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Filament Integration
+    |--------------------------------------------------------------------------
+    |
+    | Enable Filament resources and widgets when Filament is installed.
+    | Set to false to use the package without Filament admin panel integration.
+    |
+    */
+    'filament' => [
+        'enabled' => env('PAYNEXUS_FILAMENT_ENABLED', false),
+        'navigation_group' => env('PAYNEXUS_FILAMENT_GROUP', 'PayNexus'),
+        'auto_register' => env('PAYNEXUS_FILAMENT_AUTO_REGISTER', true),
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Logging
+    |--------------------------------------------------------------------------
+    */
+    'log_channel' => env('PAYNEXUS_LOG_CHANNEL', null),
+];
