@@ -39,11 +39,14 @@ class PayNexusClient
      */
     public function pay(array $data): array
     {
+        // M-PESA requires account_reference to be max 12 characters
+        $accountReference = substr($data['account_reference'], 0, 12);
+
         return $this->post('/api/mpesa/payment/initiate', [
             'payment_account_id' => $data['payment_account_id'],
             'amount' => $data['amount'],
             'phone' => $data['phone'],
-            'account_reference' => $data['account_reference'],
+            'account_reference' => $accountReference,
             'description' => $data['description'] ?? 'Payment via PayNexus',
             'remark' => $data['remark'] ?? 'Website Payment'
         ]);
