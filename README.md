@@ -95,8 +95,13 @@ use PayNexus\Facades\PayNexus;
 
 // Step 1: Get payment accounts to determine account type
 $accountsResponse = PayNexus::getPaymentAccounts();
-$mpesaAccount = null;
 
+if (!$accountsResponse['success']) {
+    // Handle error
+    throw new Exception('Failed to get payment accounts: ' . $accountsResponse['message']);
+}
+
+$mpesaAccount = null;
 foreach ($accountsResponse['data'] as $account) {
     if ($account['provider'] === 'mpesa') {
         $mpesaAccount = $account;
@@ -104,8 +109,17 @@ foreach ($accountsResponse['data'] as $account) {
     }
 }
 
+if (!$mpesaAccount) {
+    throw new Exception('No M-Pesa payment account found');
+}
+
 // Step 2: Validate phone number
 $phoneValidation = PayNexus::validatePhone('0746990866');
+
+if (!$phoneValidation['success'] || !$phoneValidation['data']['valid']) {
+    throw new Exception('Invalid phone number');
+}
+
 $normalizedPhone = $phoneValidation['data']['normalized'];
 
 // Step 3: Determine account reference based on account type

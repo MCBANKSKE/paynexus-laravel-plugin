@@ -33,10 +33,24 @@ class PaymentPageController extends Controller
 
         // Get payment accounts to determine account type
         $accountsResponse = $client->getPaymentAccounts();
-        $mpesaAccount = null;
+        
+        if (!isset($accountsResponse['success']) || !$accountsResponse['success']) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Failed to get payment accounts: ' . ($accountsResponse['message'] ?? 'Unknown error')
+            ], 400);
+        }
 
+        if (!isset($accountsResponse['data']) || !is_array($accountsResponse['data'])) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Invalid payment accounts response format'
+            ], 400);
+        }
+
+        $mpesaAccount = null;
         foreach ($accountsResponse['data'] as $account) {
-            if ($account['provider'] === 'mpesa') {
+            if (isset($account['provider']) && $account['provider'] === 'mpesa') {
                 $mpesaAccount = $account;
                 break;
             }
@@ -51,13 +65,22 @@ class PaymentPageController extends Controller
 
         // Validate phone number
         $phoneValidation = $client->validatePhone($request->phone);
-        if (!$phoneValidation['success'] || !$phoneValidation['data']['valid']) {
+        
+        if (!isset($phoneValidation['success']) || !$phoneValidation['success']) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Phone validation failed: ' . ($phoneValidation['message'] ?? 'Unknown error')
+            ], 400);
+        }
+
+        if (!isset($phoneValidation['data']) || !isset($phoneValidation['data']['valid']) || !$phoneValidation['data']['valid']) {
             return response()->json([
                 'success' => false,
                 'message' => 'Invalid phone number'
             ], 400);
         }
-        $normalizedPhone = $phoneValidation['data']['normalized'];
+        
+        $normalizedPhone = $phoneValidation['data']['normalized'] ?? $request->phone;
 
         // Determine account reference based on account type
         if ($mpesaAccount['type'] === 'paybill') {
