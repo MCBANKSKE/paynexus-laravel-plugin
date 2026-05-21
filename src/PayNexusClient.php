@@ -57,7 +57,7 @@ class PayNexusClient
      */
     public function status(string $checkoutRequestId): array
     {
-        return $this->get('/api/mpesa/payment/status', [
+        return $this->post('/api/mpesa/payment/status', [
             'checkout_request_id' => $checkoutRequestId,
         ]);
     }

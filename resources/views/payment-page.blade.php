@@ -105,12 +105,13 @@
                 })
                 .then(r => r.json())
                 .then(data => {
-                    if (data.status === 'completed') {
+                    const statusData = data.data || data;
+                    if (statusData.status === 'completed') {
                         clearInterval(interval);
-                        showSuccess(data);
-                    } else if (data.status === 'failed') {
+                        showSuccess(statusData);
+                    } else if (statusData.status === 'failed') {
                         clearInterval(interval);
-                        showError(data.message || 'Payment failed', data.details || data.reason || '');
+                        showError(statusData.message || data.message || 'Payment failed', statusData.details || statusData.reason || '');
                     }
                 })
                 .catch((error) => {
