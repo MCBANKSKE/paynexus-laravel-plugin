@@ -89,13 +89,14 @@
             if (result.success) {
                 btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Processing...';
                 status.className = 'mt-4 p-3 rounded-lg bg-blue-50 text-sm text-blue-700 text-center';
-                status.textContent = 'Check your phone for the M-Pesa prompt.';
+                status.innerHTML = '<i class="fas fa-mobile-alt mr-2"></i>Check your phone for the M-Pesa prompt.';
+                status.classList.remove('hidden');
                 if (result.checkout_request_id) pollStatus(result.checkout_request_id);
             } else {
-                showError(result.message || 'Payment failed');
+                showError(result.message || 'Payment failed', result.details || '');
             }
         })
-        .catch(() => showError('Network error'));
+        .catch((error) => showError('Network error. Please try again.', error.message || ''));
 
         function pollStatus(id) {
             const interval = setInterval(() => {
@@ -106,22 +107,52 @@
                 .then(data => {
                     if (data.status === 'completed') {
                         clearInterval(interval);
-                        status.className = 'mt-4 p-3 rounded-lg bg-green-50 text-sm text-green-700 text-center';
-                        status.textContent = 'Payment successful!';
-                        btn.innerHTML = '<i class="fas fa-check"></i> Paid';
+                        showSuccess(data);
                     } else if (data.status === 'failed') {
                         clearInterval(interval);
-                        showError(data.message || 'Payment failed');
+                        showError(data.message || 'Payment failed', data.details || data.reason || '');
                     }
+                })
+                .catch((error) => {
+                    clearInterval(interval);
+                    showError('Error checking payment status', error.message || '');
                 });
             }, 3000);
         }
 
-        function showError(msg) {
-            status.className = 'mt-4 p-3 rounded-lg bg-red-50 text-sm text-red-700 text-center';
-            status.textContent = msg;
+        function showSuccess(data) {
+            status.className = 'mt-4 p-4 rounded-lg bg-green-50 border border-green-200';
+            let successHtml = '<div class="text-center">';
+            successHtml += '<i class="fas fa-check-circle text-3xl text-green-600 mb-2"></i>';
+            successHtml += '<p class="text-green-700 font-semibold">Payment Successful!</p>';
+            if (data.amount) {
+                successHtml += '<p class="text-green-600 text-sm mt-1">Amount: ' + data.currency + ' ' + parseFloat(data.amount).toFixed(2) + '</p>';
+            }
+            if (data.transaction_id || data.mpesa_receipt) {
+                successHtml += '<p class="text-green-600 text-xs mt-1">Receipt: ' + (data.transaction_id || data.mpesa_receipt) + '</p>';
+            }
+            successHtml += '</div>';
+            status.innerHTML = successHtml;
+            status.classList.remove('hidden');
+            btn.innerHTML = '<i class="fas fa-check"></i> Paid';
+            btn.className = 'w-full rounded-lg bg-green-600 py-3 text-sm font-semibold text-white shadow-md';
+            btn.disabled = true;
+        }
+
+        function showError(msg, details) {
+            status.className = 'mt-4 p-4 rounded-lg bg-red-50 border border-red-200';
+            let errorHtml = '<div class="text-center">';
+            errorHtml += '<i class="fas fa-times-circle text-3xl text-red-600 mb-2"></i>';
+            errorHtml += '<p class="text-red-700 font-semibold">' + msg + '</p>';
+            if (details) {
+                errorHtml += '<p class="text-red-600 text-xs mt-2">' + details + '</p>';
+            }
+            errorHtml += '</div>';
+            status.innerHTML = errorHtml;
+            status.classList.remove('hidden');
             btn.disabled = false;
             btn.innerHTML = '<i class="fas fa-lock"></i> Pay via M-Pesa';
+            btn.className = 'w-full rounded-lg bg-blue-600 py-3 text-sm font-semibold text-white shadow-md hover:bg-blue-700 transition';
         }
     });
     </script>
