@@ -35,11 +35,11 @@ return [
     | Payment Account ID
     |--------------------------------------------------------------------------
     |
-    | Your PayNexus M-Pesa payment account ID. This is required for
-    | initiating payments. You can find this in your merchant dashboard.
+    | Your PayNexus M-Pesa payment account ID. This is automatically discovered
+    | via API if not configured. You can find this in your merchant dashboard.
     |
     */
-    'payment_account_id' => env('PAYNEXUS_PAYMENT_ACCOUNT_ID', null),
+    'payment_account_id' => env('PAYNEXUS_PAYMENT_ACCOUNT_ID'),
 
     /*
     |--------------------------------------------------------------------------

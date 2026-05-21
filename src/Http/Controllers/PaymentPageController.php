@@ -32,6 +32,13 @@ class PaymentPageController extends Controller
             'phone' => 'required|string',
         ]);
 
+        \Log::info('PayNexus payment initiation started', [
+            'secret_key_configured' => !empty(config('paynexus.secret_key')),
+            'secret_key_prefix' => substr(config('paynexus.secret_key', ''), 0, 3),
+            'payment_account_id_configured' => !empty(config('paynexus.payment_account_id')),
+            'base_url' => config('paynexus.base_url'),
+        ]);
+
         $client = app(PayNexusClient::class);
 
         $paymentAccountId = config('paynexus.payment_account_id');
@@ -42,16 +49,35 @@ class PaymentPageController extends Controller
             try {
                 $accountsResponse = $client->getPaymentAccounts();
 
+                \Log::info('PayNexus payment accounts API response', [
+                    'response' => $accountsResponse,
+                    'has_success' => isset($accountsResponse['success']),
+                    'success_value' => $accountsResponse['success'] ?? null,
+                    'has_data' => isset($accountsResponse['data']),
+                ]);
+
                 if (isset($accountsResponse['success']) && $accountsResponse['success'] && isset($accountsResponse['data'])) {
                     foreach ($accountsResponse['data'] as $account) {
+                        \Log::info('PayNexus checking account', [
+                            'account' => $account,
+                            'provider' => $account['provider'] ?? null,
+                        ]);
                         if (isset($account['provider']) && $account['provider'] === 'mpesa') {
                             $mpesaAccount = $account;
                             $paymentAccountId = $account['id'];
+                            \Log::info('PayNexus found MPESA account', [
+                                'account_id' => $paymentAccountId,
+                                'account' => $mpesaAccount,
+                            ]);
                             break;
                         }
                     }
                 }
             } catch (\Exception $e) {
+                \Log::error('PayNexus payment accounts API call failed', [
+                    'error' => $e->getMessage(),
+                    'trace' => $e->getTraceAsString(),
+                ]);
                 // API call failed — will fall through to check local config below
             }
         }
@@ -59,12 +85,17 @@ class PaymentPageController extends Controller
         if (empty($paymentAccountId)) {
             return response()->json([
                 'success' => false,
-                'message' => 'No M-Pesa payment account found. Set PAYNEXUS_PAYMENT_ACCOUNT_ID in your .env file or ensure your API key has access to payment accounts.',
+                'message' => 'No M-Pesa payment account found. Ensure your API key has access to payment accounts and you have configured an M-Pesa payment account in your merchant dashboard.',
             ], 400);
         }
 
         // Validate phone number
         $phoneValidation = $client->validatePhone($validated['phone']);
+
+        \Log::info('PayNexus phone validation result', [
+            'phone' => $validated['phone'],
+            'response' => $phoneValidation,
+        ]);
 
         if (!isset($phoneValidation['success']) || !$phoneValidation['success']) {
             return response()->json([
