@@ -32,6 +32,17 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Payment Account ID
+    |--------------------------------------------------------------------------
+    |
+    | Your PayNexus M-Pesa payment account ID. This is required for
+    | initiating payments. You can find this in your merchant dashboard.
+    |
+    */
+    'payment_account_id' => env('PAYNEXUS_PAYMENT_ACCOUNT_ID', null),
+
+    /*
+    |--------------------------------------------------------------------------
     | Webhook Configuration
     |--------------------------------------------------------------------------
     */

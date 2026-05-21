@@ -34,35 +34,32 @@ class PaymentPageController extends Controller
 
         $client = app(PayNexusClient::class);
 
-        // Get payment accounts to determine account type
-        $accountsResponse = $client->getPaymentAccounts();
-
-        if (!isset($accountsResponse['success']) || !$accountsResponse['success']) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Failed to get payment accounts: ' . ($accountsResponse['message'] ?? 'Unknown error'),
-            ], 400);
-        }
-
-        if (!isset($accountsResponse['data']) || !is_array($accountsResponse['data'])) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Invalid payment accounts response format',
-            ], 400);
-        }
-
+        $paymentAccountId = config('paynexus.payment_account_id');
         $mpesaAccount = null;
-        foreach ($accountsResponse['data'] as $account) {
-            if (isset($account['provider']) && $account['provider'] === 'mpesa') {
-                $mpesaAccount = $account;
-                break;
+
+        // Try to discover payment account via API if not configured locally
+        if (empty($paymentAccountId)) {
+            try {
+                $accountsResponse = $client->getPaymentAccounts();
+
+                if (isset($accountsResponse['success']) && $accountsResponse['success'] && isset($accountsResponse['data'])) {
+                    foreach ($accountsResponse['data'] as $account) {
+                        if (isset($account['provider']) && $account['provider'] === 'mpesa') {
+                            $mpesaAccount = $account;
+                            $paymentAccountId = $account['id'];
+                            break;
+                        }
+                    }
+                }
+            } catch (\Exception $e) {
+                // API call failed — will fall through to check local config below
             }
         }
 
-        if (!$mpesaAccount) {
+        if (empty($paymentAccountId)) {
             return response()->json([
                 'success' => false,
-                'message' => 'No M-Pesa payment account found',
+                'message' => 'No M-Pesa payment account found. Set PAYNEXUS_PAYMENT_ACCOUNT_ID in your .env file or ensure your API key has access to payment accounts.',
             ], 400);
         }
 
@@ -85,20 +82,21 @@ class PaymentPageController extends Controller
 
         $normalizedPhone = $phoneValidation['data']['normalized'] ?? $validated['phone'];
 
-        // Determine account reference based on account type
-        if ($mpesaAccount['type'] === 'paybill') {
-            $accountReference = $mpesaAccount['account_number'];
-        } elseif ($mpesaAccount['type'] === 'till') {
-            $accountReference = 'ORDER_' . time();
+        // Determine account_reference based on account type when fetched from API
+        if ($mpesaAccount !== null && isset($mpesaAccount['type'])) {
+            if ($mpesaAccount['type'] === 'paybill') {
+                $accountReference = $mpesaAccount['account_number'] ?? $request->input('reference', 'ORDER_' . time());
+            } elseif ($mpesaAccount['type'] === 'till') {
+                $accountReference = $request->input('reference', 'ORDER_' . time());
+            } else {
+                $accountReference = $request->input('reference', 'ORDER_' . time());
+            }
         } else {
-            return response()->json([
-                'success' => false,
-                'message' => 'Unsupported payment account type: ' . $mpesaAccount['type'],
-            ], 400);
+            $accountReference = $request->input('reference', 'ORDER_' . time());
         }
 
         $result = $client->pay([
-            'payment_account_id' => $mpesaAccount['id'],
+            'payment_account_id' => (int) $paymentAccountId,
             'amount' => $validated['amount'],
             'phone' => $normalizedPhone,
             'account_reference' => $accountReference,
