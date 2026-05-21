@@ -14,7 +14,6 @@ class PayNexusServiceProvider extends ServiceProvider
             $this->validateConfig();
             
             return new PayNexusClient(
-                apiKey: config('paynexus.api_key'),
                 secretKey: config('paynexus.secret_key'),
                 baseUrl: config('paynexus.base_url'),
             );
@@ -25,7 +24,7 @@ class PayNexusServiceProvider extends ServiceProvider
 
     protected function validateConfig(): void
     {
-        $required = ['api_key', 'secret_key', 'base_url'];
+        $required = ['secret_key', 'base_url'];
         
         foreach ($required as $key) {
             if (empty(config("paynexus.{$key}"))) {

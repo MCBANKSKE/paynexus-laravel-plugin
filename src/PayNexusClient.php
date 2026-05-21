@@ -7,15 +7,31 @@ use Illuminate\Support\Facades\Log;
 
 class PayNexusClient
 {
-    protected string $apiKey;
     protected string $secretKey;
     protected string $baseUrl;
 
-    public function __construct(string $apiKey, string $secretKey, string $baseUrl)
+    public function __construct(string $secretKey, string $baseUrl)
     {
-        $this->apiKey = $apiKey;
         $this->secretKey = $secretKey;
         $this->baseUrl = rtrim($baseUrl, '/');
+    }
+
+    /**
+     * Get payment accounts.
+     */
+    public function getPaymentAccounts(): array
+    {
+        return $this->get('/merchant/payment-accounts');
+    }
+
+    /**
+     * Validate phone number.
+     */
+    public function validatePhone(string $phone): array
+    {
+        return $this->post('/mpesa/validate-phone', [
+            'phone' => $phone
+        ]);
     }
 
     /**
@@ -23,13 +39,13 @@ class PayNexusClient
      */
     public function pay(array $data): array
     {
-        return $this->post('/api/payments/initiate', [
+        return $this->post('/mpesa/payment/initiate', [
+            'payment_account_id' => $data['payment_account_id'],
             'amount' => $data['amount'],
             'phone' => $data['phone'],
-            'description' => $data['description'] ?? 'Payment',
-            'reference' => $data['reference'] ?? null,
-            'callback_url' => $data['callback_url'] ?? null,
-            'currency' => $data['currency'] ?? config('paynexus.currency', 'KES'),
+            'account_reference' => $data['account_reference'],
+            'description' => $data['description'] ?? 'Payment via PayNexus',
+            'remark' => $data['remark'] ?? 'Website Payment'
         ]);
     }
 
@@ -38,7 +54,7 @@ class PayNexusClient
      */
     public function status(string $checkoutRequestId): array
     {
-        return $this->get('/api/payments/status', [
+        return $this->get('/mpesa/payment/status', [
             'checkout_request_id' => $checkoutRequestId,
         ]);
     }
@@ -139,8 +155,7 @@ class PayNexusClient
     protected function headers(): array
     {
         return [
-            'X-API-Key' => $this->apiKey,
-            'X-Secret-Key' => $this->secretKey,
+            'X-API-Key' => $this->secretKey,
             'Accept' => 'application/json',
             'Content-Type' => 'application/json',
         ];

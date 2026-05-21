@@ -22,12 +22,16 @@ composer require paynexus/laravel-paynexus
 
 3. **Set your API credentials in `.env`**:
    ```env
-   PAYNEXUS_API_KEY=pk_your_api_key_here
    PAYNEXUS_SECRET_KEY=sk_your_secret_key_here
    PAYNEXUS_WEBHOOK_SECRET=whsec_your_webhook_secret
-   PAYNEXUS_BASE_URL=https://www.paynexus.co.ke
+   PAYNEXUS_BASE_URL=https://paynexus.co.ke/api
    PAYNEXUS_CURRENCY=KES
    ```
+   
+   **Where to get these credentials:**
+   - **Secret Key**: From PayNexus Dashboard → API Keys (sk_...)
+   - **Webhook Secret**: From PayNexus Dashboard → Webhooks → Generate webhook secret
+   - **Dashboard URL**: https://paynexus.co.ke/merchant/login
 
 4. **Publish migrations (optional)**:
    ```bash
@@ -68,9 +72,8 @@ This adds:
 
 | Option | Environment Variable | Default | Description |
 |--------|---------------------|---------|-------------|
-| API Key | `PAYNEXUS_API_KEY` | - | Your PayNexus API key |
-| Secret Key | `PAYNEXUS_SECRET_KEY` | - | Your PayNexus secret key |
-| Base URL | `PAYNEXUS_BASE_URL` | `https://www.paynexus.co.ke` | PayNexus API base URL |
+| Secret Key | `PAYNEXUS_SECRET_KEY` | - | Your PayNexus secret key (sk_...) |
+| Base URL | `PAYNEXUS_BASE_URL` | `https://paynexus.co.ke/api` | PayNexus API base URL |
 | Currency | `PAYNEXUS_CURRENCY` | `KES` | Default currency |
 | Webhook Secret | `PAYNEXUS_WEBHOOK_SECRET` | - | Webhook signature secret |
 | Log Channel | `PAYNEXUS_LOG_CHANNEL` | `null` | Custom log channel |
@@ -90,16 +93,39 @@ This adds:
 ```php
 use PayNexus\Facades\PayNexus;
 
+// Step 1: Get payment accounts to determine account type
+$accountsResponse = PayNexus::getPaymentAccounts();
+$mpesaAccount = null;
+
+foreach ($accountsResponse['data'] as $account) {
+    if ($account['provider'] === 'mpesa') {
+        $mpesaAccount = $account;
+        break;
+    }
+}
+
+// Step 2: Validate phone number
+$phoneValidation = PayNexus::validatePhone('0746990866');
+$normalizedPhone = $phoneValidation['data']['normalized'];
+
+// Step 3: Determine account reference based on account type
+if ($mpesaAccount['type'] === 'paybill') {
+    $accountReference = $mpesaAccount['account_number'];
+} elseif ($mpesaAccount['type'] === 'till') {
+    $accountReference = 'ORDER_' . time();
+}
+
+// Step 4: Initiate payment
 $result = PayNexus::pay([
+    'payment_account_id' => $mpesaAccount['id'],
     'amount' => 1000,
-    'phone' => '254746990866',
+    'phone' => $normalizedPhone,
+    'account_reference' => $accountReference,
     'description' => 'Order #12345',
-    'reference' => 'ORD-12345',
-    'callback_url' => route('paynexus.webhook'), // optional override
 ]);
 
 if ($result['success']) {
-    // STK push sent — $result['checkout_request_id']
+    // STK push sent — $result['data']['checkout_request_id']
 }
 ```
 
@@ -180,16 +206,27 @@ This adds:
 
 ## API Reference
 
+### `PayNexus::getPaymentAccounts(): array`
+Get available payment accounts from your merchant dashboard.
+
+### `PayNexus::validatePhone(string $phone): array`
+Validate and normalize a phone number.
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| phone | string | Yes | Phone number to validate |
+
 ### `PayNexus::pay(array $data): array`
 Initiate an M-Pesa STK Push payment.
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
+| payment_account_id | string | Yes | Payment account ID from getPaymentAccounts() |
 | amount | float | Yes | Payment amount |
-| phone | string | Yes | M-Pesa phone number (254...) |
+| phone | string | Yes | Normalized phone number |
+| account_reference | string | Yes | Account reference (paybill number or order ID) |
 | description | string | No | Payment description |
-| reference | string | No | Your reference ID |
-| callback_url | string | No | Override default webhook URL |
+| remark | string | No | Payment remark |
 
 ### `PayNexus::status(string $checkoutRequestId): array`
 Check payment status by checkout request ID.
@@ -211,8 +248,9 @@ List transactions with optional filters.
 
 ### Common Issues
 
-1. **"PayNexus configuration key 'api_key' is required"**
-   - Ensure you've set `PAYNEXUS_API_KEY` in your `.env` file
+1. **"PayNexus configuration key 'secret_key' is required"**
+   - Ensure you've set `PAYNEXUS_SECRET_KEY` in your `.env` file
+   - Make sure the secret key starts with `sk_`
    - Run `php artisan config:clear` after updating environment variables
 
 2. **"Connection error: Unable to reach PayNexus API"**

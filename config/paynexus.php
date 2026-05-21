@@ -6,11 +6,10 @@ return [
     | PayNexus API Credentials
     |--------------------------------------------------------------------------
     |
-    | Your PayNexus API keys. Get these from your merchant dashboard at
-    | https://www.paynexus.co.ke/merchant/merchant-api-keys
+    | Your PayNexus secret key. Get this from your merchant dashboard at
+    | https://paynexus.co.ke/merchant/merchant-api-keys
     |
     */
-    'api_key' => env('PAYNEXUS_API_KEY', ''),
     'secret_key' => env('PAYNEXUS_SECRET_KEY', ''),
 
     /*
@@ -22,7 +21,7 @@ return [
     | self-hosted or staging instance.
     |
     */
-    'base_url' => env('PAYNEXUS_BASE_URL', 'https://www.paynexus.co.ke'),
+    'base_url' => env('PAYNEXUS_BASE_URL', 'https://paynexus.co.ke/api'),
 
     /*
     |--------------------------------------------------------------------------
