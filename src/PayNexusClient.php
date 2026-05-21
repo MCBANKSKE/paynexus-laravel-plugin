@@ -31,7 +31,7 @@ class PayNexusClient
      */
     public function getPaymentAccounts(): array
     {
-        return $this->get('/merchant/payment-accounts');
+        return $this->get('/api/merchant/payment-accounts');
     }
 
     /**
@@ -39,7 +39,7 @@ class PayNexusClient
      */
     public function testConnection(): array
     {
-        return $this->get('/health');
+        return $this->get('/api/health');
     }
 
     /**
@@ -47,7 +47,7 @@ class PayNexusClient
      */
     public function getMerchant(): array
     {
-        return $this->get('/merchant');
+        return $this->get('/api/merchant');
     }
 
     /**
@@ -55,7 +55,7 @@ class PayNexusClient
      */
     public function validatePhone(string $phone): array
     {
-        return $this->post('/mpesa/validate-phone', [
+        return $this->post('/api/mpesa/validate-phone', [
             'phone' => $phone,
         ]);
     }
@@ -65,7 +65,7 @@ class PayNexusClient
      */
     public function pay(array $data): array
     {
-        return $this->post('/mpesa/payment/initiate', [
+        return $this->post('/api/mpesa/payment/initiate', [
             'payment_account_id' => $data['payment_account_id'],
             'amount' => $data['amount'],
             'phone' => $data['phone'],
@@ -80,7 +80,7 @@ class PayNexusClient
      */
     public function status(string $checkoutRequestId): array
     {
-        return $this->post('/mpesa/payment/status', [
+        return $this->post('/api/mpesa/payment/status', [
             'checkout_request_id' => $checkoutRequestId,
         ]);
     }
@@ -90,7 +90,7 @@ class PayNexusClient
      */
     public function transactions(array $filters = []): array
     {
-        $response = $this->get('/payments', $filters);
+        $response = $this->get('/api/payments', $filters);
 
         // Standardize the response envelope
         if (isset($response['success']) && $response['success'] === true) {
