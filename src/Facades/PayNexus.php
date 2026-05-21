@@ -5,6 +5,8 @@ namespace PayNexus\Facades;
 use Illuminate\Support\Facades\Facade;
 
 /**
+ * @method static array getPaymentAccounts()
+ * @method static array validatePhone(string $phone)
  * @method static array pay(array $data)
  * @method static array status(string $checkoutRequestId)
  * @method static string paymentPage(array $data)

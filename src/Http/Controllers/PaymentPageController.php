@@ -31,11 +31,53 @@ class PaymentPageController extends Controller
 
         $client = app(PayNexusClient::class);
 
+        // Get payment accounts to determine account type
+        $accountsResponse = $client->getPaymentAccounts();
+        $mpesaAccount = null;
+
+        foreach ($accountsResponse['data'] as $account) {
+            if ($account['provider'] === 'mpesa') {
+                $mpesaAccount = $account;
+                break;
+            }
+        }
+
+        if (!$mpesaAccount) {
+            return response()->json([
+                'success' => false,
+                'message' => 'No M-Pesa payment account found'
+            ], 400);
+        }
+
+        // Validate phone number
+        $phoneValidation = $client->validatePhone($request->phone);
+        if (!$phoneValidation['success'] || !$phoneValidation['data']['valid']) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Invalid phone number'
+            ], 400);
+        }
+        $normalizedPhone = $phoneValidation['data']['normalized'];
+
+        // Determine account reference based on account type
+        if ($mpesaAccount['type'] === 'paybill') {
+            $accountReference = $mpesaAccount['account_number'];
+        } elseif ($mpesaAccount['type'] === 'till') {
+            $accountReference = 'ORDER_' . time();
+        } else {
+            return response()->json([
+                'success' => false,
+                'message' => 'Unsupported payment account type: ' . $mpesaAccount['type']
+            ], 400);
+        }
+
         $result = $client->pay([
+            'payment_account_id' => $mpesaAccount['id'],
             'amount' => $request->amount,
-            'phone' => $request->phone,
-            'description' => $request->description ?? 'Payment',
-            'reference' => $request->reference ?? null,
+            'phone' => $normalizedPhone,
+            'account_reference' => $accountReference,
+            'description' => $request->description ?? 'Payment via PayNexus',
+            'remark' => 'Website Payment'
         ]);
 
         return response()->json($result);
