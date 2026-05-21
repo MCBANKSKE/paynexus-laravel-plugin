@@ -23,6 +23,21 @@ class PayNexusServiceProvider extends ServiceProvider
         });
 
         $this->app->alias(PayNexusClient::class, 'paynexus');
+
+        // Register service classes
+        $this->app->singleton(\PayNexus\Services\MerchantService::class, function ($app) {
+            return new \PayNexus\Services\MerchantService($app->make(PayNexusClient::class));
+        });
+
+        $this->app->singleton(\PayNexus\Services\ValidationService::class, function ($app) {
+            return new \PayNexus\Services\ValidationService($app->make(PayNexusClient::class));
+        });
+
+        $this->app->singleton(\PayNexus\Services\PaymentService::class, function ($app) {
+            return new \PayNexus\Services\PaymentService($app->make(PayNexusClient::class));
+        });
+
+        $this->app->singleton(\PayNexus\Services\PaymentRecordService::class);
     }
 
     public function boot(): void

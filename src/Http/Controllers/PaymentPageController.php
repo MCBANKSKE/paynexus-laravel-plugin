@@ -8,11 +8,30 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
 use Illuminate\View\View;
-use PayNexus\Models\PayNexusPayment;
-use PayNexus\PayNexusClient;
+use PayNexus\Services\MerchantService;
+use PayNexus\Services\ValidationService;
+use PayNexus\Services\PaymentService;
+use PayNexus\Services\PaymentRecordService;
 
 class PaymentPageController extends Controller
 {
+    protected MerchantService $merchantService;
+    protected ValidationService $validationService;
+    protected PaymentService $paymentService;
+    protected PaymentRecordService $paymentRecordService;
+
+    public function __construct(
+        MerchantService $merchantService,
+        ValidationService $validationService,
+        PaymentService $paymentService,
+        PaymentRecordService $paymentRecordService
+    ) {
+        $this->merchantService = $merchantService;
+        $this->validationService = $validationService;
+        $this->paymentService = $paymentService;
+        $this->paymentRecordService = $paymentRecordService;
+    }
+
     public function show(Request $request): View
     {
         return view('paynexus::payment-page', [
@@ -39,46 +58,25 @@ class PaymentPageController extends Controller
             'base_url' => config('paynexus.base_url'),
         ]);
 
-        $client = app(PayNexusClient::class);
+        // Validate amount
+        $this->validationService->validateAmount((float) $validated['amount']);
 
+        // Get or discover payment account
         $paymentAccountId = config('paynexus.payment_account_id');
         $mpesaAccount = null;
 
-        // Try to discover payment account via API if not configured locally
         if (empty($paymentAccountId)) {
             try {
-                $accountsResponse = $client->getPaymentAccounts();
+                $accountsResponse = $this->merchantService->getPaymentAccounts();
+                $mpesaAccount = $this->merchantService->findMpesaAccount($accountsResponse);
 
-                \Log::info('PayNexus payment accounts API response', [
-                    'response' => $accountsResponse,
-                    'has_success' => isset($accountsResponse['success']),
-                    'success_value' => $accountsResponse['success'] ?? null,
-                    'has_data' => isset($accountsResponse['data']),
-                ]);
-
-                if (isset($accountsResponse['success']) && $accountsResponse['success'] && isset($accountsResponse['data'])) {
-                    foreach ($accountsResponse['data'] as $account) {
-                        \Log::info('PayNexus checking account', [
-                            'account' => $account,
-                            'provider' => $account['provider'] ?? null,
-                        ]);
-                        if (isset($account['provider']) && $account['provider'] === 'mpesa') {
-                            $mpesaAccount = $account;
-                            $paymentAccountId = $account['id'];
-                            \Log::info('PayNexus found MPESA account', [
-                                'account_id' => $paymentAccountId,
-                                'account' => $mpesaAccount,
-                            ]);
-                            break;
-                        }
-                    }
+                if ($mpesaAccount !== null) {
+                    $paymentAccountId = $mpesaAccount['id'];
                 }
             } catch (\Exception $e) {
                 \Log::error('PayNexus payment accounts API call failed', [
                     'error' => $e->getMessage(),
-                    'trace' => $e->getTraceAsString(),
                 ]);
-                // API call failed — will fall through to check local config below
             }
         }
 
@@ -90,66 +88,40 @@ class PaymentPageController extends Controller
         }
 
         // Validate phone number
-        $phoneValidation = $client->validatePhone($validated['phone']);
+        $phoneValidation = $this->validationService->validatePhone($validated['phone']);
+        $normalizedPhone = $this->validationService->getNormalizedPhone($phoneValidation, $validated['phone']);
 
-        \Log::info('PayNexus phone validation result', [
-            'phone' => $validated['phone'],
-            'response' => $phoneValidation,
-        ]);
+        // Prepare account reference
+        $accountReference = $this->paymentService->prepareAccountReference(
+            $mpesaAccount,
+            $request->input('reference')
+        );
 
-        if (!isset($phoneValidation['success']) || !$phoneValidation['success']) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Phone validation failed: ' . ($phoneValidation['message'] ?? 'Unknown error'),
-            ], 400);
-        }
+        // Prepare payment data
+        $paymentData = $this->paymentService->preparePaymentData(
+            (int) $paymentAccountId,
+            (float) $validated['amount'],
+            $normalizedPhone,
+            $accountReference,
+            $request->input('description'),
+            'Website Payment'
+        );
 
-        if (!isset($phoneValidation['data']) || !isset($phoneValidation['data']['valid']) || !$phoneValidation['data']['valid']) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Invalid phone number',
-            ], 400);
-        }
-
-        $normalizedPhone = $phoneValidation['data']['normalized'] ?? $validated['phone'];
-
-        // Determine account_reference based on account type when fetched from API
-        if ($mpesaAccount !== null && isset($mpesaAccount['type'])) {
-            if ($mpesaAccount['type'] === 'paybill') {
-                $accountReference = $mpesaAccount['account_number'] ?? $request->input('reference', 'ORDER_' . time());
-            } elseif ($mpesaAccount['type'] === 'till') {
-                $accountReference = $request->input('reference', 'ORDER_' . time());
-            } else {
-                $accountReference = $request->input('reference', 'ORDER_' . time());
-            }
-        } else {
-            $accountReference = $request->input('reference', 'ORDER_' . time());
-        }
-
-        $result = $client->pay([
-            'payment_account_id' => (int) $paymentAccountId,
-            'amount' => $validated['amount'],
-            'phone' => $normalizedPhone,
-            'account_reference' => $accountReference,
-            'description' => $request->input('description', 'Payment via PayNexus'),
-            'remark' => 'Website Payment',
-        ]);
+        // Initiate payment
+        $result = $this->paymentService->initiatePayment($paymentData);
 
         // Persist payment locally on success
         if (isset($result['success']) && $result['success'] === true && isset($result['data'])) {
-            $data = $result['data'];
-
-            PayNexusPayment::create([
-                'reference' => $data['reference'] ?? $accountReference,
-                'checkout_request_id' => $data['checkout_request_id'] ?? null,
-                'transaction_id' => $data['transaction_id'] ?? null,
+            $this->paymentRecordService->createLocalPaymentRecord([
+                'reference' => $result['data']['reference'] ?? $accountReference,
+                'checkout_request_id' => $result['data']['checkout_request_id'] ?? null,
+                'transaction_id' => $result['data']['transaction_id'] ?? null,
                 'amount' => $validated['amount'],
-                'currency' => $data['currency'] ?? config('paynexus.currency', 'KES'),
+                'currency' => $result['data']['currency'] ?? config('paynexus.currency', 'KES'),
                 'phone' => $normalizedPhone,
                 'description' => $request->input('description', 'Payment via PayNexus'),
-                'status' => 'pending',
-                'provider_reference' => $data['provider_reference'] ?? null,
-                'metadata' => $data,
+                'provider_reference' => $result['data']['provider_reference'] ?? null,
+                'metadata' => $result['data'],
             ]);
         }
 
@@ -162,8 +134,7 @@ class PaymentPageController extends Controller
             'checkout_request_id' => 'required|string',
         ]);
 
-        $client = app(PayNexusClient::class);
-        $result = $client->status($validated['checkout_request_id']);
+        $result = $this->paymentService->checkPaymentStatus($validated['checkout_request_id']);
 
         // Update local record if payment reached a final state
         if (isset($result['success']) && $result['success'] === true && isset($result['data'])) {
@@ -171,13 +142,15 @@ class PaymentPageController extends Controller
             $finalStatus = $data['status'] ?? null;
 
             if (in_array($finalStatus, ['completed', 'failed'], true)) {
-                PayNexusPayment::where('checkout_request_id', $validated['checkout_request_id'])
-                    ->update([
-                        'status' => $finalStatus,
+                $this->paymentRecordService->updateLocalPaymentStatus(
+                    $validated['checkout_request_id'],
+                    $finalStatus,
+                    [
                         'transaction_id' => $data['provider_transaction_id'] ?? null,
                         'provider_reference' => $data['provider_reference'] ?? null,
                         'metadata' => $data,
-                    ]);
+                    ]
+                );
             }
         }
 

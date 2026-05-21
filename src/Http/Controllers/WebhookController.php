@@ -9,11 +9,18 @@ use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
 use PayNexus\Events\PaymentCompleted;
 use PayNexus\Events\PaymentFailed;
-use PayNexus\Models\PayNexusPayment;
+use PayNexus\Services\PaymentRecordService;
 use PayNexus\PayNexusClient;
 
 class WebhookController extends Controller
 {
+    protected PaymentRecordService $paymentRecordService;
+
+    public function __construct(PaymentRecordService $paymentRecordService)
+    {
+        $this->paymentRecordService = $paymentRecordService;
+    }
+
     public function handle(Request $request): JsonResponse
     {
         $payload = $request->all();
@@ -38,7 +45,7 @@ class WebhookController extends Controller
 
     protected function handleCompleted(array $payload): void
     {
-        $this->upsertPayment($payload, 'completed');
+        $this->paymentRecordService->upsertPaymentRecord($payload, 'completed');
 
         PaymentCompleted::dispatch(
             payload: $payload,
@@ -51,41 +58,12 @@ class WebhookController extends Controller
 
     protected function handleFailed(array $payload): void
     {
-        $this->upsertPayment($payload, 'failed');
+        $this->paymentRecordService->upsertPaymentRecord($payload, 'failed');
 
         PaymentFailed::dispatch(
             payload: $payload,
             reason: $payload['reason'] ?? $payload['provider_reference'] ?? 'Unknown',
             reference: $payload['reference'] ?? null,
         );
-    }
-
-    protected function upsertPayment(array $payload, string $status): void
-    {
-        $checkoutRequestId = $payload['checkout_request_id'] ?? null;
-        $reference = $payload['reference'] ?? null;
-
-        $attributes = [
-            'status' => $status,
-            'amount' => (float) ($payload['amount'] ?? 0),
-            'currency' => $payload['currency'] ?? config('paynexus.currency', 'KES'),
-            'phone' => $payload['phone'] ?? null,
-            'description' => $payload['description'] ?? null,
-            'transaction_id' => $payload['transaction_id'] ?? $payload['provider_transaction_id'] ?? null,
-            'provider_reference' => $payload['provider_reference'] ?? null,
-            'metadata' => $payload,
-        ];
-
-        if ($checkoutRequestId) {
-            PayNexusPayment::updateOrCreate(
-                ['checkout_request_id' => $checkoutRequestId],
-                array_merge($attributes, ['reference' => $reference ?? $checkoutRequestId]),
-            );
-        } elseif ($reference) {
-            PayNexusPayment::updateOrCreate(
-                ['reference' => $reference],
-                $attributes,
-            );
-        }
     }
 }

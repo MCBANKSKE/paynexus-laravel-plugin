@@ -23,7 +23,6 @@ composer require paynexus/laravel-paynexus
 3. **Set your API credentials in `.env`**:
    ```env
    PAYNEXUS_SECRET_KEY=sk_your_secret_key_here
-   PAYNEXUS_PAYMENT_ACCOUNT_ID=123
    PAYNEXUS_WEBHOOK_SECRET=whsec_your_webhook_secret
    PAYNEXUS_BASE_URL=https://paynexus.co.ke/api
    PAYNEXUS_CURRENCY=KES
@@ -74,7 +73,7 @@ This adds:
 | Option | Environment Variable | Default | Description |
 |--------|---------------------|---------|-------------|
 | Secret Key | `PAYNEXUS_SECRET_KEY` | - | Your PayNexus secret key (sk_...) |
-| Payment Account ID | `PAYNEXUS_PAYMENT_ACCOUNT_ID` | - | Your M-Pesa payment account ID |
+| Payment Account ID | `PAYNEXUS_PAYMENT_ACCOUNT_ID` | - | Optional: Your M-Pesa payment account ID (auto-discovered via API if not set) |
 | Base URL | `PAYNEXUS_BASE_URL` | `https://paynexus.co.ke/api` | PayNexus API base URL |
 | Currency | `PAYNEXUS_CURRENCY` | `KES` | Default currency |
 | Webhook Secret | `PAYNEXUS_WEBHOOK_SECRET` | - | Webhook signature secret |
@@ -269,9 +268,10 @@ List transactions with optional filters.
    - Make sure the secret key starts with `sk_`
    - Run `php artisan config:clear` after updating environment variables
 
-2. **"PayNexus payment account ID is not configured"**
-   - Set `PAYNEXUS_PAYMENT_ACCOUNT_ID` in your `.env` file
-   - Find your payment account ID in your merchant dashboard
+2. **"No M-Pesa payment account found"**
+   - Ensure your API key has access to payment accounts
+   - Verify you have configured an M-Pesa payment account in your merchant dashboard
+   - The payment account ID is automatically discovered via API
 
 3. **"Connection error: Unable to reach PayNexus API"**
    - Check your internet connection
