@@ -16,7 +16,7 @@ This guide explains how to make the PayNexus Laravel plugin available for downlo
    git init
    git add .
    git commit -m "Initial commit - PayNexus Laravel Plugin v2.0.0"
-   git remote add origin https://github.com/paynexus/laravel-paynexus.git
+   git remote add origin https://github.com/MCBANKSKE/paynexus-laravel-plugin.git
    git push -u origin main
    ```
 
@@ -28,7 +28,7 @@ This guide explains how to make the PayNexus Laravel plugin available for downlo
 
 3. **Submit to Packagist**
    - Visit https://packagist.org/packages/submit
-   - Enter repository URL: `https://github.com/paynexus/laravel-paynexus`
+   - Enter repository URL: `https://github.com/MCBANKSKE/paynexus-laravel-plugin`
    - Check the box to auto-update with GitHub hooks
 
 4. **Verify Installation**
@@ -53,7 +53,7 @@ This guide explains how to make the PayNexus Laravel plugin available for downlo
 
 2. **Host Downloads**
    - Upload to website: `https://www.paynexus.co.ke/downloads/`
-   - Create GitHub Releases: https://github.com/paynexus/laravel-paynexus/releases
+   - Create GitHub Releases: https://github.com/MCBANKSKE/paynexus-laravel-plugin/releases
 
 3. **Manual Installation Instructions**
    ```bash
@@ -91,7 +91,7 @@ This guide explains how to make the PayNexus Laravel plugin available for downlo
        "name": "PayNexus Repository",
        "homepage": "https://packages.paynexus.co.ke",
        "repositories": [
-           { "type": "vcs", "url": "https://github.com/paynexus/laravel-paynexus.git" }
+           { "type": "vcs", "url": "https://github.com/MCBANKSKE/paynexus-laravel-plugin.git" }
        ],
        "require-all": true,
        "archive": {

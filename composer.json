@@ -14,9 +14,9 @@
     "homepage": "https://www.paynexus.co.ke",
     "support": {
         "email": "support@paynexus.co.ke",
-        "docs": "https://github.com/paynexus/laravel-paynexus/blob/main/README.md",
-        "source": "https://github.com/paynexus/laravel-paynexus",
-        "issues": "https://github.com/paynexus/laravel-paynexus/issues"
+        "docs": "https://github.com/MCBANKSKE/paynexus-laravel-plugin/blob/main/README.md",
+        "source": "https://github.com/MCBANKSKE/paynexus-laravel-plugin",
+        "issues": "https://github.com/MCBANKSKE/paynexus-laravel-plugin/issues"
     },
     "require": {
         "php": "^8.2",
