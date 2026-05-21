@@ -1,19 +1,29 @@
 <?php
 
+declare(strict_types=1);
+
 namespace PayNexus;
 
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use PayNexus\Exceptions\PayNexusApiException;
+use PayNexus\Exceptions\PayNexusConnectionException;
 
 class PayNexusClient
 {
     protected string $secretKey;
     protected string $baseUrl;
+    protected int $timeout;
+    protected int $retryTimes;
 
-    public function __construct(string $secretKey, string $baseUrl)
+    public function __construct(string $secretKey, string $baseUrl, int $timeout = 30, int $retryTimes = 0)
     {
         $this->secretKey = $secretKey;
         $this->baseUrl = rtrim($baseUrl, '/');
+        $this->timeout = $timeout;
+        $this->retryTimes = $retryTimes;
     }
 
     /**
@@ -25,12 +35,28 @@ class PayNexusClient
     }
 
     /**
+     * Test API connection.
+     */
+    public function testConnection(): array
+    {
+        return $this->get('/health');
+    }
+
+    /**
+     * Get merchant info.
+     */
+    public function getMerchant(): array
+    {
+        return $this->get('/merchant');
+    }
+
+    /**
      * Validate phone number.
      */
     public function validatePhone(string $phone): array
     {
         return $this->post('/mpesa/validate-phone', [
-            'phone' => $phone
+            'phone' => $phone,
         ]);
     }
 
@@ -45,18 +71,41 @@ class PayNexusClient
             'phone' => $data['phone'],
             'account_reference' => $data['account_reference'],
             'description' => $data['description'] ?? 'Payment via PayNexus',
-            'remark' => $data['remark'] ?? 'Website Payment'
+            'remark' => $data['remark'] ?? 'Website Payment',
         ]);
     }
 
     /**
-     * Check payment status.
+     * Check payment status by checkout request ID.
      */
     public function status(string $checkoutRequestId): array
     {
-        return $this->get('/mpesa/payment/status', [
+        return $this->post('/mpesa/payment/status', [
             'checkout_request_id' => $checkoutRequestId,
         ]);
+    }
+
+    /**
+     * List transactions with optional filters.
+     */
+    public function transactions(array $filters = []): array
+    {
+        $response = $this->get('/payments', $filters);
+
+        // Standardize the response envelope
+        if (isset($response['success']) && $response['success'] === true) {
+            return [
+                'success' => true,
+                'data' => $response['data'] ?? [],
+                'pagination' => $response['pagination'] ?? null,
+            ];
+        }
+
+        return [
+            'success' => false,
+            'message' => $response['message'] ?? 'Failed to fetch transactions',
+            'data' => [],
+        ];
     }
 
     /**
@@ -64,27 +113,23 @@ class PayNexusClient
      */
     public function paymentPage(array $data): string
     {
-        $response = $this->post('/api/payment-pages/create', [
+        $required = ['amount', 'description'];
+        foreach ($required as $key) {
+            if (empty($data[$key])) {
+                throw new \InvalidArgumentException("PayNexus paymentPage requires '{$key}'");
+            }
+        }
+
+        return route('paynexus.pay', [
             'amount' => $data['amount'],
-            'title' => $data['title'] ?? 'Payment',
-            'description' => $data['description'] ?? '',
+            'description' => $data['description'],
+            'reference' => $data['reference'] ?? null,
+            'currency' => $data['currency'] ?? config('paynexus.currency', 'KES'),
             'customer_name' => $data['customer_name'] ?? null,
             'customer_email' => $data['customer_email'] ?? null,
             'success_url' => $data['success_url'] ?? null,
             'cancel_url' => $data['cancel_url'] ?? null,
-            'currency' => $data['currency'] ?? config('paynexus.currency', 'KES'),
         ]);
-
-        return $response['payment_url'] ?? $this->baseUrl;
-    }
-
-    
-    /**
-     * List transactions.
-     */
-    public function transactions(array $filters = []): array
-    {
-        return $this->get('/api/payments', $filters);
     }
 
     /**
@@ -93,6 +138,11 @@ class PayNexusClient
     public function verifyWebhookSignature(string $payload, string $signature): bool
     {
         $secret = config('paynexus.webhook.secret');
+
+        if (empty($secret) || empty($signature)) {
+            return false;
+        }
+
         $expected = hash_hmac('sha256', $payload, $secret);
 
         return hash_equals($expected, $signature);
@@ -100,55 +150,64 @@ class PayNexusClient
 
     protected function post(string $endpoint, array $data): array
     {
-        try {
-            $response = Http::withHeaders($this->headers())
-                ->timeout(30)
-                ->post($this->baseUrl . $endpoint, $data);
-
-            $result = $response->json() ?? ['success' => false, 'message' => 'Empty response'];
-            
-            // Log API response for debugging
-            if (!$response->successful()) {
-                $this->logError('POST', $endpoint, new \Exception("API Error: {$response->status()} - {$response->body()}"));
-            }
-            
-            return $result;
-        } catch (\Illuminate\Http\Client\ConnectionException $e) {
-            $this->logError('POST', $endpoint, $e);
-            return ['success' => false, 'message' => 'Connection error: Unable to reach PayNexus API'];
-        } catch (\Illuminate\Http\Client\RequestException $e) {
-            $this->logError('POST', $endpoint, $e);
-            return ['success' => false, 'message' => 'Request error: ' . $e->getMessage()];
-        } catch (\Exception $e) {
-            $this->logError('POST', $endpoint, $e);
-            return ['success' => false, 'message' => 'Unexpected error: ' . $e->getMessage()];
-        }
+        return $this->request('POST', $endpoint, $data);
     }
 
     protected function get(string $endpoint, array $query = []): array
     {
+        return $this->request('GET', $endpoint, $query);
+    }
+
+    protected function request(string $method, string $endpoint, array $data = []): array
+    {
+        $http = Http::withHeaders($this->headers())
+            ->timeout($this->timeout);
+
+        if ($this->retryTimes > 0) {
+            $http->retry($this->retryTimes, 100);
+        }
+
         try {
-            $response = Http::withHeaders($this->headers())
-                ->timeout(30)
-                ->get($this->baseUrl . $endpoint, $query);
+            $url = $this->baseUrl . $endpoint;
+
+            $response = $method === 'POST'
+                ? $http->post($url, $data)
+                : $http->get($url, $data);
 
             $result = $response->json() ?? ['success' => false, 'message' => 'Empty response'];
-            
-            // Log API response for debugging
-            if (!$response->successful()) {
-                $this->logError('GET', $endpoint, new \Exception("API Error: {$response->status()} - {$response->body()}"));
+
+            if ($response->failed()) {
+                $this->logError($method, $endpoint, $response->status(), $response->body(), $data);
+
+                if ($response->status() === 401 || $response->status() === 403) {
+                    throw new PayNexusApiException(
+                        'Authentication failed. Check your PayNexus secret key.',
+                        $response->status(),
+                        null,
+                        $result,
+                    );
+                }
+
+                throw new PayNexusApiException(
+                    "API Error: {$response->status()} - {$response->body()}",
+                    $response->status(),
+                    null,
+                    $result,
+                );
             }
-            
+
             return $result;
-        } catch (\Illuminate\Http\Client\ConnectionException $e) {
-            $this->logError('GET', $endpoint, $e);
-            return ['success' => false, 'message' => 'Connection error: Unable to reach PayNexus API'];
-        } catch (\Illuminate\Http\Client\RequestException $e) {
-            $this->logError('GET', $endpoint, $e);
-            return ['success' => false, 'message' => 'Request error: ' . $e->getMessage()];
+        } catch (ConnectionException $e) {
+            $this->logError($method, $endpoint, 0, $e->getMessage(), $data);
+            throw new PayNexusConnectionException('Connection error: Unable to reach PayNexus API', 0, $e);
+        } catch (RequestException $e) {
+            $this->logError($method, $endpoint, $e->response?->status() ?? 0, $e->getMessage(), $data);
+            throw new PayNexusApiException('Request error: ' . $e->getMessage(), $e->getCode(), $e);
+        } catch (PayNexusApiException|PayNexusConnectionException $e) {
+            throw $e;
         } catch (\Exception $e) {
-            $this->logError('GET', $endpoint, $e);
-            return ['success' => false, 'message' => 'Unexpected error: ' . $e->getMessage()];
+            $this->logError($method, $endpoint, 0, $e->getMessage(), $data);
+            throw new PayNexusApiException('Unexpected error: ' . $e->getMessage(), 0, $e);
         }
     }
 
@@ -161,12 +220,22 @@ class PayNexusClient
         ];
     }
 
-    protected function logError(string $method, string $endpoint, \Exception $e): void
+    protected function logError(string $method, string $endpoint, int $status, string $body, array $payload = []): void
     {
         $channel = config('paynexus.log_channel');
         $logger = $channel ? Log::channel($channel) : Log::getFacadeRoot();
+
+        // Sanitize payload: remove sensitive fields from logs
+        $sanitized = $payload;
+        if (isset($sanitized['phone'])) {
+            $sanitized['phone'] = substr($sanitized['phone'], 0, 4) . '****' . substr($sanitized['phone'], -2);
+        }
+
         $logger->error("PayNexus API Error [{$method} {$endpoint}]", [
-            'message' => $e->getMessage(),
+            'status' => $status,
+            'message' => $body,
+            'payload' => $sanitized,
         ]);
     }
 }
+

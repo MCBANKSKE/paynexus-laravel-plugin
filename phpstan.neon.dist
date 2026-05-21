@@ -1,0 +1,18 @@
+includes:
+    - vendor/larastan/larastan/extension.neon
+
+parameters:
+    paths:
+        - src
+
+    level: 5
+
+    ignoreErrors:
+        - '#Call to an undefined method Illuminate\\Database\\Eloquent\\Builder::completed\(\)#'
+        - '#Call to an undefined method Illuminate\\Database\\Eloquent\\Builder::pending\(\)#'
+        - '#Call to an undefined method Illuminate\\Database\\Eloquent\\Builder::failed\(\)#'
+        - '#Call to an undefined method Illuminate\\Database\\Eloquent\\Builder::forPhone\(\)#'
+        - '#Call to an undefined method Illuminate\\Database\\Eloquent\\Builder::betweenDates\(\)#'
+
+    excludePaths:
+        - tests

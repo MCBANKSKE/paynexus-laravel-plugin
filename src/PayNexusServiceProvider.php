@@ -1,8 +1,11 @@
 <?php
 
+declare(strict_types=1);
+
 namespace PayNexus;
 
 use Illuminate\Support\ServiceProvider;
+use PayNexus\Exceptions\PayNexusConfigurationException;
 
 class PayNexusServiceProvider extends ServiceProvider
 {
@@ -11,34 +14,21 @@ class PayNexusServiceProvider extends ServiceProvider
         $this->mergeConfigFrom(__DIR__ . '/../config/paynexus.php', 'paynexus');
 
         $this->app->singleton(PayNexusClient::class, function ($app) {
-            $this->validateConfig();
-            
             return new PayNexusClient(
-                secretKey: config('paynexus.secret_key'),
-                baseUrl: config('paynexus.base_url'),
+                secretKey: config('paynexus.secret_key', ''),
+                baseUrl: config('paynexus.base_url', ''),
+                timeout: (int) config('paynexus.timeout', 30),
+                retryTimes: (int) config('paynexus.retry_times', 0),
             );
         });
 
         $this->app->alias(PayNexusClient::class, 'paynexus');
     }
 
-    protected function validateConfig(): void
-    {
-        $required = ['secret_key', 'base_url'];
-        
-        foreach ($required as $key) {
-            if (empty(config("paynexus.{$key}"))) {
-                throw new \InvalidArgumentException("PayNexus configuration key '{$key}' is required");
-            }
-        }
-
-        if (!filter_var(config('paynexus.base_url'), FILTER_VALIDATE_URL)) {
-            throw new \InvalidArgumentException('PayNexus base_url must be a valid URL');
-        }
-    }
-
     public function boot(): void
     {
+        $this->validateConfig();
+
         // Config
         $this->publishes([
             __DIR__ . '/../config/paynexus.php' => config_path('paynexus.php'),
@@ -66,6 +56,21 @@ class PayNexusServiceProvider extends ServiceProvider
         // Register Filament service provider if enabled
         if (config('paynexus.filament.enabled', false)) {
             $this->app->register(Filament\FilamentServiceProvider::class);
+        }
+    }
+
+    protected function validateConfig(): void
+    {
+        $required = ['secret_key', 'base_url'];
+
+        foreach ($required as $key) {
+            if (empty(config("paynexus.{$key}"))) {
+                throw new PayNexusConfigurationException("PayNexus configuration key '{$key}' is required");
+            }
+        }
+
+        if (!filter_var(config('paynexus.base_url'), FILTER_VALIDATE_URL)) {
+            throw new PayNexusConfigurationException('PayNexus base_url must be a valid URL');
         }
     }
 }

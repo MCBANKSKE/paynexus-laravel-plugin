@@ -1,10 +1,12 @@
 <?php
 
+declare(strict_types=1);
+
 namespace PayNexus\Filament\Widgets;
 
 use Filament\Widgets\StatsOverviewWidget;
 use Filament\Widgets\StatsOverviewWidget\Stat;
-use PayNexus\PayNexusClient;
+use PayNexus\Models\PayNexusPayment;
 
 class PayNexusStatsWidget extends StatsOverviewWidget
 {
@@ -13,27 +15,25 @@ class PayNexusStatsWidget extends StatsOverviewWidget
     protected function getStats(): array
     {
         try {
-            $client = app(PayNexusClient::class);
-            $data = $client->transactions(['limit' => 0, 'summary' => true]);
-
-            $total = $data['total_amount'] ?? 0;
-            $count = $data['total_count'] ?? 0;
-            $completed = $data['completed_count'] ?? 0;
             $currency = config('paynexus.currency', 'KES');
 
+            $totalRevenue = PayNexusPayment::completed()->sum('amount') ?? 0;
+            $totalCount = PayNexusPayment::count();
+            $completedCount = PayNexusPayment::completed()->count();
+
             return [
-                Stat::make('Total Revenue', "{$currency} " . number_format($total, 2))
-                    ->description("{$completed} completed payments")
+                Stat::make('Total Revenue', "{$currency} " . number_format((float) $totalRevenue, 2))
+                    ->description("{$completedCount} completed payments")
                     ->color('success'),
 
-                Stat::make('Transactions', number_format($count))
+                Stat::make('Transactions', number_format($totalCount))
                     ->description('Total payment attempts')
                     ->color('primary'),
             ];
         } catch (\Exception $e) {
             return [
                 Stat::make('PayNexus', 'Configure API Keys')
-                    ->description('Set PAYNEXUS_API_KEY in .env')
+                    ->description('Set PAYNEXUS_SECRET_KEY in .env')
                     ->color('warning'),
             ];
         }

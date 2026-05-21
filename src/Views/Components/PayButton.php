@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace PayNexus\Views\Components;
 
 use Illuminate\View\Component;

@@ -1,10 +1,14 @@
 <?php
 
+declare(strict_types=1);
+
 namespace PayNexus\Facades;
 
 use Illuminate\Support\Facades\Facade;
 
 /**
+ * @method static array testConnection()
+ * @method static array getMerchant()
  * @method static array getPaymentAccounts()
  * @method static array validatePhone(string $phone)
  * @method static array pay(array $data)

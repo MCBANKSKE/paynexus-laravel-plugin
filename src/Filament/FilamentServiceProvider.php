@@ -1,11 +1,10 @@
 <?php
 
+declare(strict_types=1);
+
 namespace PayNexus\Filament;
 
 use Illuminate\Support\ServiceProvider;
-use PayNexus\Filament\Resources\PayNexusPaymentResource\PayNexusPaymentResource;
-use PayNexus\Filament\Widgets\PayNexusRevenueWidget;
-use PayNexus\Filament\Widgets\PayNexusStatsWidget;
 
 class FilamentServiceProvider extends ServiceProvider
 {
@@ -16,7 +15,7 @@ class FilamentServiceProvider extends ServiceProvider
 
     public function boot(): void
     {
-        if (!config('paynexus.filament.enabled', true)) {
+        if (!config('paynexus.filament.enabled', false)) {
             return;
         }
 

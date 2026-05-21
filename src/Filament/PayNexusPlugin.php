@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace PayNexus\Filament;
 
 use Filament\Contracts\Plugin;

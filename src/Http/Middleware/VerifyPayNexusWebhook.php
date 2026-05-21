@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace PayNexus\Http\Middleware;
 
 use Closure;
@@ -13,8 +15,8 @@ class VerifyPayNexusWebhook
     {
         $secret = config('paynexus.webhook.secret');
 
-        if (!$secret) {
-            return $next($request);
+        if (empty($secret)) {
+            abort(401, 'Webhook secret not configured');
         }
 
         $signature = $request->header('X-PayNexus-Signature', '');

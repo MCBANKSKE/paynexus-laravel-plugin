@@ -1,9 +1,12 @@
 <?php
 
+declare(strict_types=1);
+
 namespace PayNexus\Filament\Widgets;
 
 use Filament\Widgets\ChartWidget;
-use PayNexus\PayNexusClient;
+use Illuminate\Support\Facades\DB;
+use PayNexus\Models\PayNexusPayment;
 
 class PayNexusRevenueWidget extends ChartWidget
 {
@@ -13,29 +16,27 @@ class PayNexusRevenueWidget extends ChartWidget
 
     protected ?string $maxHeight = '280px';
 
-    protected int | string | array $columnSpan = 'full';
+    protected int|string|array $columnSpan = 'full';
 
     protected static ?int $sort = 2;
 
     protected function getData(): array
     {
         try {
-            $client = app(PayNexusClient::class);
-            $data = $client->transactions([
-                'date_from' => now()->subDays(7)->toDateString(),
-                'date_to' => now()->toDateString(),
-                'group_by' => 'day',
-            ]);
-
             $labels = [];
             $amounts = [];
 
-            $daily = $data['daily'] ?? [];
+            $dailyRevenue = PayNexusPayment::completed()
+                ->select(DB::raw('DATE(created_at) as date'), DB::raw('SUM(amount) as total'))
+                ->whereDate('created_at', '>=', now()->subDays(7)->toDateString())
+                ->groupBy(DB::raw('DATE(created_at)'))
+                ->pluck('total', 'date');
+
             for ($i = 6; $i >= 0; $i--) {
                 $date = now()->subDays($i);
                 $key = $date->toDateString();
                 $labels[] = $date->format('M j');
-                $amounts[] = (float) ($daily[$key] ?? 0);
+                $amounts[] = (float) ($dailyRevenue[$key] ?? 0);
             }
 
             return [

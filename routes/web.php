@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 use Illuminate\Support\Facades\Route;
 use PayNexus\Http\Controllers\PaymentPageController;
 use PayNexus\Http\Controllers\WebhookController;
