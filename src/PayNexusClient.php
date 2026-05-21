@@ -21,7 +21,7 @@ class PayNexusClient
      */
     public function getPaymentAccounts(): array
     {
-        return $this->get('/merchant/payment-accounts');
+        return $this->get('/api/merchant/payment-accounts');
     }
 
     /**
@@ -29,7 +29,7 @@ class PayNexusClient
      */
     public function validatePhone(string $phone): array
     {
-        return $this->post('/mpesa/validate-phone', [
+        return $this->post('/api/mpesa/validate-phone', [
             'phone' => $phone
         ]);
     }
@@ -39,7 +39,7 @@ class PayNexusClient
      */
     public function pay(array $data): array
     {
-        return $this->post('/mpesa/payment/initiate', [
+        return $this->post('/api/mpesa/payment/initiate', [
             'payment_account_id' => $data['payment_account_id'],
             'amount' => $data['amount'],
             'phone' => $data['phone'],
@@ -54,7 +54,7 @@ class PayNexusClient
      */
     public function status(string $checkoutRequestId): array
     {
-        return $this->get('/mpesa/payment/status', [
+        return $this->get('/api/mpesa/payment/status', [
             'checkout_request_id' => $checkoutRequestId,
         ]);
     }

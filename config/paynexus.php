@@ -21,7 +21,7 @@ return [
     | self-hosted or staging instance.
     |
     */
-    'base_url' => env('PAYNEXUS_BASE_URL', 'https://paynexus.co.ke/api'),
+    'base_url' => env('PAYNEXUS_BASE_URL', 'https://paynexus.co.ke'),
 
     /*
     |--------------------------------------------------------------------------
