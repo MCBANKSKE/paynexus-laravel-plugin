@@ -3,15 +3,27 @@
 namespace PayNexus\Facades;
 
 use Illuminate\Support\Facades\Facade;
+use PayNexus\PayNexusClient;
 
 /**
+ * @method static array getMerchant()
+ * @method static array getBusinesses()
  * @method static array getPaymentAccounts()
+ * @method static array initiatePayment(array $data)
+ * @method static array initiateMpesaPayment(array $data)
+ * @method static array getPaymentByReference(string $reference)
+ * @method static array getPaymentById(int $id)
+ * @method static array getPaymentByCheckoutId(string $checkoutRequestId)
+ * @method static array checkMpesaStatus(string $checkoutRequestId)
+ * @method static array pollStatus(string $checkoutRequestId, ?int $intervalSeconds = null, ?int $timeoutSeconds = null)
+ * @method static array listPayments(array $filters = [])
+ * @method static array registerWebhook(string $name, string $url, array $events = [])
+ * @method static array listWebhooks()
+ * @method static array updateWebhook(int $id, array $data)
+ * @method static array deleteWebhook(int $id)
+ * @method static bool  verifyWebhookSignature(string $payload, string $signature, ?string $secret = null)
  * @method static array validatePhone(string $phone)
- * @method static array pay(array $data)
- * @method static array status(string $checkoutRequestId)
- * @method static string paymentPage(array $data)
- * @method static array transactions(array $filters = [])
- * @method static bool verifyWebhookSignature(string $payload, string $signature)
+ * @method static array listApiKeys()
  *
  * @see \PayNexus\PayNexusClient
  */
@@ -19,6 +31,6 @@ class PayNexus extends Facade
 {
     protected static function getFacadeAccessor(): string
     {
-        return 'paynexus';
+        return PayNexusClient::class;
     }
 }

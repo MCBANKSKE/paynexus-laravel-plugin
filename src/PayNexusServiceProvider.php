@@ -3,6 +3,7 @@
 namespace PayNexus;
 
 use Illuminate\Support\ServiceProvider;
+use PayNexus\Http\Middleware\VerifyPayNexusWebhook;
 
 class PayNexusServiceProvider extends ServiceProvider
 {
@@ -10,11 +11,11 @@ class PayNexusServiceProvider extends ServiceProvider
     {
         $this->mergeConfigFrom(__DIR__ . '/../config/paynexus.php', 'paynexus');
 
-        $this->app->singleton(PayNexusClient::class, function ($app) {
+        $this->app->singleton(PayNexusClient::class, function () {
             $this->validateConfig();
-            
+
             return new PayNexusClient(
-                secretKey: config('paynexus.secret_key'),
+                apiKey:  config('paynexus.api_key'),
                 baseUrl: config('paynexus.base_url'),
             );
         });
@@ -22,50 +23,43 @@ class PayNexusServiceProvider extends ServiceProvider
         $this->app->alias(PayNexusClient::class, 'paynexus');
     }
 
-    protected function validateConfig(): void
-    {
-        $required = ['secret_key', 'base_url'];
-        
-        foreach ($required as $key) {
-            if (empty(config("paynexus.{$key}"))) {
-                throw new \InvalidArgumentException("PayNexus configuration key '{$key}' is required");
-            }
-        }
-
-        if (!filter_var(config('paynexus.base_url'), FILTER_VALIDATE_URL)) {
-            throw new \InvalidArgumentException('PayNexus base_url must be a valid URL');
-        }
-    }
-
     public function boot(): void
     {
-        // Config
+        // Configuration
         $this->publishes([
             __DIR__ . '/../config/paynexus.php' => config_path('paynexus.php'),
         ], 'paynexus-config');
-
-        // Views
-        $this->loadViewsFrom(__DIR__ . '/../resources/views', 'paynexus');
-        $this->publishes([
-            __DIR__ . '/../resources/views' => resource_path('views/vendor/paynexus'),
-        ], 'paynexus-views');
-
-        // Routes
-        $this->loadRoutesFrom(__DIR__ . '/../routes/web.php');
 
         // Migrations
         $this->publishes([
             __DIR__ . '/../database/migrations' => database_path('migrations'),
         ], 'paynexus-migrations');
 
-        // Blade components
-        $this->loadViewComponentsAs('paynexus', [
-            Views\Components\PayButton::class,
-        ]);
+        $this->loadMigrationsFrom(__DIR__ . '/../database/migrations');
 
-        // Register Filament service provider if enabled
-        if (config('paynexus.filament.enabled', false)) {
-            $this->app->register(Filament\FilamentServiceProvider::class);
+        // Routes (webhook receiver)
+        $this->loadRoutesFrom(__DIR__ . '/../routes/webhook.php');
+
+        // Middleware alias
+        $this->app['router']->aliasMiddleware('paynexus.webhook', VerifyPayNexusWebhook::class);
+    }
+
+    protected function validateConfig(): void
+    {
+        $apiKey = config('paynexus.api_key');
+
+        if (empty($apiKey)) {
+            throw new \InvalidArgumentException(
+                'PayNexus API key is required. Set PAYNEXUS_API_KEY in your .env file.'
+            );
+        }
+
+        $baseUrl = config('paynexus.base_url');
+
+        if (empty($baseUrl) || !filter_var($baseUrl, FILTER_VALIDATE_URL)) {
+            throw new \InvalidArgumentException(
+                'PayNexus base_url must be a valid URL. Check PAYNEXUS_BASE_URL in your .env file.'
+            );
         }
     }
 }

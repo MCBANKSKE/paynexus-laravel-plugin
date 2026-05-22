@@ -2,174 +2,573 @@
 
 namespace PayNexus;
 
+use Illuminate\Http\Client\PendingRequest;
+use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use PayNexus\Exceptions\PayNexusApiException;
+use PayNexus\Exceptions\PayNexusAuthException;
+use PayNexus\Exceptions\PayNexusConnectionException;
+use PayNexus\Models\PaynexusPayment;
 
 class PayNexusClient
 {
-    protected string $secretKey;
+    protected string $apiKey;
     protected string $baseUrl;
 
-    public function __construct(string $secretKey, string $baseUrl)
+    public function __construct(string $apiKey, string $baseUrl)
     {
-        $this->secretKey = $secretKey;
+        $this->apiKey = $apiKey;
         $this->baseUrl = rtrim($baseUrl, '/');
     }
 
+    // ---------------------------------------------------------------
+    //  Merchant
+    // ---------------------------------------------------------------
+
     /**
-     * Get payment accounts.
+     * Get authenticated merchant information.
+     */
+    public function getMerchant(): array
+    {
+        return $this->get('/api/merchant');
+    }
+
+    /**
+     * Get merchant businesses.
+     */
+    public function getBusinesses(): array
+    {
+        return $this->get('/api/merchant/businesses');
+    }
+
+    /**
+     * Get merchant payment accounts.
      */
     public function getPaymentAccounts(): array
     {
         return $this->get('/api/merchant/payment-accounts');
     }
 
-    /**
-     * Validate phone number.
-     */
-    public function validatePhone(string $phone): array
-    {
-        return $this->post('/api/mpesa/validate-phone', [
-            'phone' => $phone
-        ]);
-    }
+    // ---------------------------------------------------------------
+    //  Payments — initiate
+    // ---------------------------------------------------------------
 
     /**
      * Initiate an M-Pesa STK Push payment.
+     *
+     * This creates a payment record on PayNexus and sends an STK push
+     * to the customer's phone. A local PaynexusPayment record is also
+     * created so both systems stay in sync.
+     *
+     * If payment_account_id is not provided, the first available payment
+     * account is fetched automatically via the API.
+     *
+     * @param array{
+     *   payment_account_id?: int,
+     *   amount: float|int,
+     *   phone: string,
+     *   account_reference?: string,
+     *   description?: string,
+     *   remark?: string,
+     *   metadata?: array
+     * } $data
      */
-    public function pay(array $data): array
+    public function initiatePayment(array $data): array
     {
-        // M-PESA requires account_reference to be max 12 characters
-        $accountReference = substr($data['account_reference'], 0, 12);
+        $paymentAccountId = $data['payment_account_id']
+            ?? $this->resolvePaymentAccountId();
 
-        return $this->post('/api/mpesa/payment/initiate', [
-            'payment_account_id' => $data['payment_account_id'],
-            'amount' => $data['amount'],
-            'phone' => $data['phone'],
-            'account_reference' => $accountReference,
-            'description' => $data['description'] ?? 'Payment via PayNexus',
-            'remark' => $data['remark'] ?? 'Website Payment'
-        ]);
+        if (!$paymentAccountId) {
+            return [
+                'success' => false,
+                'message' => 'No payment account found. Pass payment_account_id or ensure your merchant has at least one payment account configured in PayNexus.',
+            ];
+        }
+
+        $payload = [
+            'payment_account_id' => (int) $paymentAccountId,
+            'amount'             => $data['amount'],
+            'phone'              => $data['phone'],
+            'account_reference'  => substr($data['account_reference'] ?? 'PAYNEXUS', 0, 12),
+            'description'        => $data['description'] ?? 'Payment via PayNexus',
+        ];
+
+        $result = $this->post('/api/payments/initiate', $payload);
+
+        if ($result['success'] ?? false) {
+            $paymentData = $result['data'] ?? [];
+
+            PaynexusPayment::create([
+                'paynexus_payment_id'  => $paymentData['payment_id'] ?? null,
+                'reference'            => $paymentData['reference'] ?? null,
+                'checkout_request_id'  => $paymentData['checkout_request_id'] ?? null,
+                'merchant_request_id'  => $paymentData['merchant_request_id'] ?? null,
+                'amount'               => $data['amount'],
+                'currency'             => $paymentData['currency'] ?? config('paynexus.currency', 'KES'),
+                'phone'                => $data['phone'],
+                'description'          => $payload['description'],
+                'account_reference'    => $payload['account_reference'],
+                'status'               => 'pending',
+                'metadata'             => $data['metadata'] ?? null,
+            ]);
+        }
+
+        return $result;
     }
 
     /**
-     * Check payment status.
+     * Initiate payment via the /api/mpesa/payment/initiate endpoint.
+     * This endpoint also validates the phone number server-side.
+     *
+     * If payment_account_id is not provided, the first available payment
+     * account is fetched automatically via the API.
+     *
+     * @param array{
+     *   payment_account_id?: int,
+     *   amount: float|int,
+     *   phone: string,
+     *   account_reference?: string,
+     *   description?: string,
+     *   remark?: string,
+     *   metadata?: array
+     * } $data
      */
-    public function status(string $checkoutRequestId): array
+    public function initiateMpesaPayment(array $data): array
     {
-        return $this->post('/api/mpesa/payment/status', [
+        $paymentAccountId = $data['payment_account_id']
+            ?? $this->resolvePaymentAccountId();
+
+        if (!$paymentAccountId) {
+            return [
+                'success' => false,
+                'message' => 'No payment account found. Pass payment_account_id or ensure your merchant has at least one payment account configured in PayNexus.',
+            ];
+        }
+
+        $payload = [
+            'payment_account_id' => (int) $paymentAccountId,
+            'amount'             => $data['amount'],
+            'phone'              => $data['phone'],
+            'account_reference'  => substr($data['account_reference'] ?? 'PAYNEXUS', 0, 12),
+            'description'        => $data['description'] ?? 'Payment via PayNexus',
+            'remark'             => $data['remark'] ?? 'Website Payment',
+        ];
+
+        $result = $this->post('/api/mpesa/payment/initiate', $payload);
+
+        if ($result['success'] ?? false) {
+            $paymentData = $result['data'] ?? $result;
+
+            PaynexusPayment::create([
+                'paynexus_payment_id'  => $paymentData['payment_id'] ?? null,
+                'reference'            => $paymentData['reference'] ?? null,
+                'checkout_request_id'  => $paymentData['checkout_request_id'] ?? null,
+                'merchant_request_id'  => $paymentData['merchant_request_id'] ?? null,
+                'amount'               => $data['amount'],
+                'currency'             => config('paynexus.currency', 'KES'),
+                'phone'                => $data['phone'],
+                'description'          => $payload['description'],
+                'account_reference'    => $payload['account_reference'],
+                'status'               => 'pending',
+                'metadata'             => $data['metadata'] ?? null,
+            ]);
+        }
+
+        return $result;
+    }
+
+    // ---------------------------------------------------------------
+    //  Payments — status
+    // ---------------------------------------------------------------
+
+    /**
+     * Get payment status by PayNexus reference (e.g. PNX…).
+     */
+    public function getPaymentByReference(string $reference): array
+    {
+        return $this->get("/api/payments/{$reference}");
+    }
+
+    /**
+     * Get payment status by PayNexus payment ID.
+     */
+    public function getPaymentById(int $id): array
+    {
+        return $this->get("/api/payments/{$id}/status-by-id");
+    }
+
+    /**
+     * Get payment status by checkout request ID (M-Pesa).
+     * Also updates the local PaynexusPayment record.
+     */
+    public function getPaymentByCheckoutId(string $checkoutRequestId): array
+    {
+        $result = $this->post('/api/payments/status-by-checkout-id', [
             'checkout_request_id' => $checkoutRequestId,
         ]);
+
+        $this->syncLocalRecord($result);
+
+        return $result;
     }
 
     /**
-     * Generate a hosted payment page URL.
+     * Query real-time M-Pesa transaction status via PayNexus.
+     * This calls into M-Pesa Daraja to get the latest status.
      */
-    public function paymentPage(array $data): string
+    public function checkMpesaStatus(string $checkoutRequestId): array
     {
-        $response = $this->post('/api/payment-pages/create', [
-            'amount' => $data['amount'],
-            'title' => $data['title'] ?? 'Payment',
-            'description' => $data['description'] ?? '',
-            'customer_name' => $data['customer_name'] ?? null,
-            'customer_email' => $data['customer_email'] ?? null,
-            'success_url' => $data['success_url'] ?? null,
-            'cancel_url' => $data['cancel_url'] ?? null,
-            'currency' => $data['currency'] ?? config('paynexus.currency', 'KES'),
+        $result = $this->post('/api/mpesa/payment/status', [
+            'checkout_request_id' => $checkoutRequestId,
         ]);
 
-        return $response['payment_url'] ?? $this->baseUrl;
+        $this->syncLocalRecord($result);
+
+        return $result;
     }
 
-    
     /**
-     * List transactions.
+     * Poll for payment completion.
+     *
+     * Keeps querying PayNexus until the payment reaches a terminal
+     * status (completed / failed) or the timeout is reached.
+     *
+     * @return array Final status response from PayNexus.
      */
-    public function transactions(array $filters = []): array
+    public function pollStatus(string $checkoutRequestId, ?int $intervalSeconds = null, ?int $timeoutSeconds = null): array
+    {
+        $interval = $intervalSeconds ?? (int) config('paynexus.polling.interval', 3);
+        $timeout  = $timeoutSeconds ?? (int) config('paynexus.polling.timeout', 120);
+        $start    = time();
+
+        while (true) {
+            $result = $this->getPaymentByCheckoutId($checkoutRequestId);
+
+            $status = $result['data']['status'] ?? $result['status'] ?? null;
+
+            if (in_array($status, ['completed', 'failed', 'timeout'], true)) {
+                return $result;
+            }
+
+            if ((time() - $start) >= $timeout) {
+                return [
+                    'success' => false,
+                    'message' => 'Polling timed out after ' . $timeout . ' seconds',
+                    'last_status' => $status,
+                    'data' => $result['data'] ?? [],
+                ];
+            }
+
+            sleep($interval);
+        }
+    }
+
+    // ---------------------------------------------------------------
+    //  Payments — list
+    // ---------------------------------------------------------------
+
+    /**
+     * List payments with optional filters.
+     *
+     * @param array{
+     *   status?: string,
+     *   payment_method?: string,
+     *   from_date?: string,
+     *   to_date?: string,
+     *   per_page?: int,
+     *   page?: int
+     * } $filters
+     */
+    public function listPayments(array $filters = []): array
     {
         return $this->get('/api/payments', $filters);
     }
 
+    // ---------------------------------------------------------------
+    //  Webhooks
+    // ---------------------------------------------------------------
+
     /**
-     * Verify a webhook signature.
+     * Register a webhook endpoint with PayNexus.
      */
-    public function verifyWebhookSignature(string $payload, string $signature): bool
+    public function registerWebhook(string $name, string $url, array $events = []): array
     {
-        $secret = config('paynexus.webhook.secret');
+        return $this->post('/api/webhooks/register', [
+            'name'   => $name,
+            'url'    => $url,
+            'events' => $events,
+        ]);
+    }
+
+    /**
+     * List registered webhooks.
+     */
+    public function listWebhooks(): array
+    {
+        return $this->get('/api/webhooks');
+    }
+
+    /**
+     * Update a webhook.
+     */
+    public function updateWebhook(int $id, array $data): array
+    {
+        return $this->put("/api/webhooks/{$id}", $data);
+    }
+
+    /**
+     * Delete a webhook.
+     */
+    public function deleteWebhook(int $id): array
+    {
+        return $this->delete("/api/webhooks/{$id}");
+    }
+
+    /**
+     * Verify a PayNexus webhook signature.
+     */
+    public function verifyWebhookSignature(string $payload, string $signature, ?string $secret = null): bool
+    {
+        $secret = $secret ?? config('paynexus.webhook.secret');
+
+        if (empty($secret)) {
+            return false;
+        }
+
         $expected = hash_hmac('sha256', $payload, $secret);
 
         return hash_equals($expected, $signature);
     }
 
-    protected function post(string $endpoint, array $data): array
-    {
-        try {
-            $response = Http::withHeaders($this->headers())
-                ->timeout(30)
-                ->post($this->baseUrl . $endpoint, $data);
+    // ---------------------------------------------------------------
+    //  Phone validation
+    // ---------------------------------------------------------------
 
-            $result = $response->json() ?? ['success' => false, 'message' => 'Empty response'];
-            
-            // Log API response for debugging
-            if (!$response->successful()) {
-                $this->logError('POST', $endpoint, new \Exception("API Error: {$response->status()} - {$response->body()}"));
-            }
-            
-            return $result;
-        } catch (\Illuminate\Http\Client\ConnectionException $e) {
-            $this->logError('POST', $endpoint, $e);
-            return ['success' => false, 'message' => 'Connection error: Unable to reach PayNexus API'];
-        } catch (\Illuminate\Http\Client\RequestException $e) {
-            $this->logError('POST', $endpoint, $e);
-            return ['success' => false, 'message' => 'Request error: ' . $e->getMessage()];
-        } catch (\Exception $e) {
-            $this->logError('POST', $endpoint, $e);
-            return ['success' => false, 'message' => 'Unexpected error: ' . $e->getMessage()];
+    /**
+     * Validate and normalise a phone number via PayNexus.
+     */
+    public function validatePhone(string $phone): array
+    {
+        return $this->post('/api/mpesa/validate-phone', [
+            'phone' => $phone,
+        ]);
+    }
+
+    // ---------------------------------------------------------------
+    //  API Keys
+    // ---------------------------------------------------------------
+
+    /**
+     * List API keys for the authenticated merchant.
+     */
+    public function listApiKeys(): array
+    {
+        return $this->get('/api/api-keys');
+    }
+
+    // ---------------------------------------------------------------
+    //  Internal helpers
+    // ---------------------------------------------------------------
+
+    /**
+     * Resolve a payment account ID by fetching accounts from the API.
+     *
+     * Returns the ID of the first available payment account, or null
+     * if the merchant has no accounts configured.
+     */
+    protected function resolvePaymentAccountId(): ?int
+    {
+        $result = $this->getPaymentAccounts();
+
+        if (!($result['success'] ?? false)) {
+            return null;
         }
+
+        $accounts = $result['data'] ?? [];
+
+        if (empty($accounts)) {
+            return null;
+        }
+
+        return (int) $accounts[0]['id'];
+    }
+
+    /**
+     * Synchronise a local PaynexusPayment record with the API response.
+     */
+    protected function syncLocalRecord(array $result): void
+    {
+        if (!($result['success'] ?? false)) {
+            return;
+        }
+
+        $data = $result['data'] ?? $result;
+        $checkoutId = $data['provider_request_id']
+            ?? $data['checkout_request_id']
+            ?? null;
+        $reference = $data['reference'] ?? null;
+
+        if (!$checkoutId && !$reference) {
+            return;
+        }
+
+        $local = null;
+
+        if ($checkoutId) {
+            $local = PaynexusPayment::where('checkout_request_id', $checkoutId)->first();
+        }
+
+        if (!$local && $reference) {
+            $local = PaynexusPayment::where('reference', $reference)->first();
+        }
+
+        if (!$local) {
+            return;
+        }
+
+        $updates = [];
+
+        $newStatus = $data['status'] ?? null;
+        if ($newStatus && $newStatus !== $local->status) {
+            $updates['status'] = $newStatus;
+        }
+
+        $txnId = $data['provider_transaction_id'] ?? $data['transaction_id'] ?? null;
+        if ($txnId && !$local->transaction_id) {
+            $updates['transaction_id'] = $txnId;
+        }
+
+        $providerRef = $data['provider_reference'] ?? null;
+        if ($providerRef) {
+            $updates['provider_reference'] = $providerRef;
+        }
+
+        $pnxId = $data['id'] ?? $data['payment_id'] ?? null;
+        if ($pnxId && !$local->paynexus_payment_id) {
+            $updates['paynexus_payment_id'] = $pnxId;
+        }
+
+        if (!empty($updates)) {
+            $local->update($updates);
+        }
+    }
+
+    // ---------------------------------------------------------------
+    //  HTTP transport
+    // ---------------------------------------------------------------
+
+    protected function http(): PendingRequest
+    {
+        $timeout = (int) config('paynexus.http.timeout', 30);
+        $retries = (int) config('paynexus.http.retry_times', 2);
+        $sleep   = (int) config('paynexus.http.retry_sleep', 500);
+
+        return Http::withHeaders([
+                'X-API-Key'    => $this->apiKey,
+                'Accept'       => 'application/json',
+                'Content-Type' => 'application/json',
+            ])
+            ->timeout($timeout)
+            ->retry($retries, $sleep, function (\Exception $e) {
+                return $e instanceof \Illuminate\Http\Client\ConnectionException;
+            });
     }
 
     protected function get(string $endpoint, array $query = []): array
     {
-        try {
-            $response = Http::withHeaders($this->headers())
-                ->timeout(30)
-                ->get($this->baseUrl . $endpoint, $query);
+        return $this->request('GET', $endpoint, query: $query);
+    }
 
-            $result = $response->json() ?? ['success' => false, 'message' => 'Empty response'];
-            
-            // Log API response for debugging
-            if (!$response->successful()) {
-                $this->logError('GET', $endpoint, new \Exception("API Error: {$response->status()} - {$response->body()}"));
+    protected function post(string $endpoint, array $data = []): array
+    {
+        return $this->request('POST', $endpoint, data: $data);
+    }
+
+    protected function put(string $endpoint, array $data = []): array
+    {
+        return $this->request('PUT', $endpoint, data: $data);
+    }
+
+    protected function delete(string $endpoint): array
+    {
+        return $this->request('DELETE', $endpoint);
+    }
+
+    protected function request(string $method, string $endpoint, array $data = [], array $query = []): array
+    {
+        $url = $this->baseUrl . $endpoint;
+
+        try {
+            $http = $this->http();
+
+            /** @var Response $response */
+            $response = match (strtoupper($method)) {
+                'GET'    => $http->get($url, $query),
+                'POST'   => $http->post($url, $data),
+                'PUT'    => $http->put($url, $data),
+                'DELETE' => $http->delete($url),
+                default  => throw new \InvalidArgumentException("Unsupported HTTP method: {$method}"),
+            };
+
+            $body = $response->json() ?? [];
+
+            if ($response->status() === 401) {
+                $this->log('error', "Authentication failed on {$method} {$endpoint}");
+                throw new PayNexusAuthException(
+                    $body['message'] ?? 'Authentication failed — check your API key.',
+                    401
+                );
             }
-            
-            return $result;
+
+            if (!$response->successful()) {
+                $this->log('error', "API error on {$method} {$endpoint}", [
+                    'status' => $response->status(),
+                    'body'   => $body,
+                ]);
+                throw new PayNexusApiException(
+                    $body['message'] ?? $body['error'] ?? "API error ({$response->status()})",
+                    $response->status()
+                );
+            }
+
+            return $body;
+
+        } catch (PayNexusAuthException|PayNexusApiException $e) {
+            return [
+                'success' => false,
+                'message' => $e->getMessage(),
+                'code'    => $e->getCode(),
+            ];
         } catch (\Illuminate\Http\Client\ConnectionException $e) {
-            $this->logError('GET', $endpoint, $e);
-            return ['success' => false, 'message' => 'Connection error: Unable to reach PayNexus API'];
-        } catch (\Illuminate\Http\Client\RequestException $e) {
-            $this->logError('GET', $endpoint, $e);
-            return ['success' => false, 'message' => 'Request error: ' . $e->getMessage()];
+            $this->log('error', "Connection error on {$method} {$endpoint}", [
+                'error' => $e->getMessage(),
+            ]);
+
+            return [
+                'success' => false,
+                'message' => 'Unable to reach PayNexus API. Check your network and base_url configuration.',
+            ];
         } catch (\Exception $e) {
-            $this->logError('GET', $endpoint, $e);
-            return ['success' => false, 'message' => 'Unexpected error: ' . $e->getMessage()];
+            $this->log('error', "Unexpected error on {$method} {$endpoint}", [
+                'error' => $e->getMessage(),
+            ]);
+
+            return [
+                'success' => false,
+                'message' => 'Unexpected error: ' . $e->getMessage(),
+            ];
         }
     }
 
-    protected function headers(): array
-    {
-        return [
-            'X-API-Key' => $this->secretKey,
-            'Accept' => 'application/json',
-            'Content-Type' => 'application/json',
-        ];
-    }
-
-    protected function logError(string $method, string $endpoint, \Exception $e): void
+    protected function log(string $level, string $message, array $context = []): void
     {
         $channel = config('paynexus.log_channel');
-        $logger = $channel ? Log::channel($channel) : Log::getFacadeRoot();
-        $logger->error("PayNexus API Error [{$method} {$endpoint}]", [
-            'message' => $e->getMessage(),
-        ]);
+
+        if ($channel) {
+            Log::channel($channel)->{$level}("[PayNexus] {$message}", $context);
+        } else {
+            Log::{$level}("[PayNexus] {$message}", $context);
+        }
     }
 }

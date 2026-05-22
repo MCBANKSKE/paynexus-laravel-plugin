@@ -1,6 +1,66 @@
 # PayNexus Laravel Plugin
 
-Accept payments through PayNexus on your Laravel website. Supports M-Pesa STK Push, embeddable payment pages, webhooks, and optional Filament admin panel integration.
+Accept payments through [PayNexus](https://paynexus.co.ke) in any Laravel application. The plugin handles M-Pesa STK Push, real-time payment status tracking, webhook processing, and automatic local record-keeping so your database and PayNexus always agree.
+
+---
+
+## Table of Contents
+
+- [How It Works](#how-it-works)
+- [Installation](#installation)
+- [Configuration](#configuration)
+- [Quick Start](#quick-start)
+- [API Reference](#api-reference)
+  - [Merchant](#merchant)
+  - [Payment Accounts](#payment-accounts)
+  - [Initiate Payment](#initiate-payment)
+  - [Payment Status](#payment-status)
+  - [Poll for Completion](#poll-for-completion)
+  - [List Payments](#list-payments)
+  - [Phone Validation](#phone-validation)
+  - [Webhooks](#webhooks)
+- [Webhook Integration](#webhook-integration)
+- [Events](#events)
+- [Local Payment Records](#local-payment-records)
+- [Ecommerce Integration Guide](#ecommerce-integration-guide)
+  - [Order Checkout Flow](#order-checkout-flow)
+  - [Cart Checkout Controller](#cart-checkout-controller)
+  - [Payment Status Page (Livewire)](#payment-status-page-livewire)
+  - [Handling Webhooks in Your App](#handling-webhooks-in-your-app)
+- [Configuration Reference](#configuration-reference)
+- [Troubleshooting](#troubleshooting)
+- [License](#license)
+
+---
+
+## How It Works
+
+```
+┌─────────────────────┐          ┌──────────────────┐          ┌──────────────────────┐
+│  Your Laravel App   │─────────▶│  PayNexus API    │─────────▶│  M-Pesa (Daraja)     │
+│  (this plugin)      │          │                  │          │                      │
+└─────────┬───────────┘          └────────┬─────────┘          └──────────┬───────────┘
+          │                               │                               │
+          │  Local DB record              │  PayNexus DB record           │  STK Push
+          │  (paynexus_payments)          │  (merchant_payments)          │  to customer
+          │                               │                               │
+          │◀────── Webhook ──────────────▶│◀──── Callback ──────────────▶│
+          │                               │                               │
+          ▼                               ▼                               ▼
+   Your app updates              PayNexus updates              Customer confirms
+   order / invoice               payment record                on their phone
+```
+
+1. **Initiate** — Your app calls `PayNexus::initiatePayment(...)`. A payment record is created both on PayNexus **and** in your local `paynexus_payments` table.
+2. **STK Push** — PayNexus sends an M-Pesa STK Push to the customer's phone.
+3. **Customer pays** — The customer enters their PIN on their phone.
+4. **Callback** — M-Pesa sends a callback to PayNexus. PayNexus updates its record and fires a webhook to your app.
+5. **Webhook received** — This plugin receives the webhook, updates the local `paynexus_payments` record, and dispatches a Laravel event (`PaymentCompleted` or `PaymentFailed`).
+6. **Your listener** — Your `EventServiceProvider` listener marks the order as paid, sends a receipt, etc.
+
+**Both records always match.** If the webhook is missed, you can call `PayNexus::pollStatus(...)` or `PayNexus::getPaymentByCheckoutId(...)` to sync manually.
+
+---
 
 ## Installation
 
@@ -8,172 +68,271 @@ Accept payments through PayNexus on your Laravel website. Supports M-Pesa STK Pu
 composer require paynexus/laravel-paynexus
 ```
 
-## Core Installation (Without Filament)
+The service provider and facade are auto-discovered by Laravel.
 
-1. **Install the package**:
-   ```bash
-   composer require paynexus/laravel-paynexus
-   ```
+### Publish config and migration
 
-2. **Publish the configuration**:
-   ```bash
-   php artisan vendor:publish --tag=paynexus-config
-   ```
+```bash
+php artisan vendor:publish --tag=paynexus-config
+php artisan vendor:publish --tag=paynexus-migrations
+php artisan migrate
+```
 
-3. **Set your API credentials in `.env`**:
-   ```env
-   PAYNEXUS_SECRET_KEY=sk_your_secret_key_here
-   PAYNEXUS_WEBHOOK_SECRET=whsec_your_webhook_secret
-   PAYNEXUS_BASE_URL=https://paynexus.co.ke/api
-   PAYNEXUS_CURRENCY=KES
-   ```
-   
-   **Where to get these credentials:**
-   - **Secret Key**: From PayNexus Dashboard → API Keys (sk_...)
-   - **Webhook Secret**: From PayNexus Dashboard → Webhooks → Generate webhook secret
-   - **Dashboard URL**: https://paynexus.co.ke/merchant/login
+---
 
-4. **Publish migrations (optional)**:
-   ```bash
-   php artisan vendor:publish --tag=paynexus-migrations
-   php artisan migrate
-   ```
+## Configuration
 
-## Filament Integration (Optional)
+Add these to your `.env`:
 
-If you use Filament and want admin panel integration:
+```env
+# Required — your secret API key from the PayNexus merchant dashboard
+PAYNEXUS_API_KEY=sk_your_secret_key_here
 
-1. **Install Filament** (if not already installed):
-   ```bash
-   composer require filament/filament
-   ```
+# Required — PayNexus API base URL
+PAYNEXUS_BASE_URL=https://paynexus.co.ke
 
-2. **Enable Filament integration in your `.env`**:
-   ```env
-   PAYNEXUS_FILAMENT_ENABLED=true
-   ```
+# Optional — webhook signature verification secret
+PAYNEXUS_WEBHOOK_SECRET=whsec_your_webhook_secret
 
-3. **Register the plugin in your PanelProvider**:
-   ```php
-   // In your Filament PanelProvider
-   ->plugins([
-       \PayNexus\Filament\PayNexusPlugin::make(),
-   ])
-   ```
+# Optional — default currency (default: KES)
+PAYNEXUS_CURRENCY=KES
+```
 
-This adds:
-- **Payments Resource** — View and manage payments in your admin panel
-- **Revenue Widget** — Dashboard chart showing payment trends
-- **Payment Stats Widget** — Quick overview stats
+**Where to get credentials:**
+| Credential | Location |
+|---|---|
+| API Key (`sk_…`) | [PayNexus Dashboard → API Keys](https://paynexus.co.ke/merchant/merchant-api-keys) |
+| Webhook Secret | [PayNexus Dashboard → Webhooks](https://paynexus.co.ke/merchant) → generate a webhook pointing to `https://yourapp.com/paynexus/webhook` |
 
-## Configuration Options
-
-### Basic Configuration
-
-| Option | Environment Variable | Default | Description |
-|--------|---------------------|---------|-------------|
-| Secret Key | `PAYNEXUS_SECRET_KEY` | - | Your PayNexus secret key (sk_...) |
-| Base URL | `PAYNEXUS_BASE_URL` | `https://paynexus.co.ke/api` | PayNexus API base URL |
-| Currency | `PAYNEXUS_CURRENCY` | `KES` | Default currency |
-| Webhook Secret | `PAYNEXUS_WEBHOOK_SECRET` | - | Webhook signature secret |
-| Log Channel | `PAYNEXUS_LOG_CHANNEL` | `null` | Custom log channel |
-
-### Filament Configuration
-
-| Option | Environment Variable | Default | Description |
-|--------|---------------------|---------|-------------|
-| Filament Enabled | `PAYNEXUS_FILAMENT_ENABLED` | `false` | Enable Filament integration |
-| Navigation Group | `PAYNEXUS_FILAMENT_GROUP` | `PayNexus` | Admin panel navigation group |
-| Auto Register | `PAYNEXUS_FILAMENT_AUTO_REGISTER` | `true` | Auto-register resources/widgets |
+---
 
 ## Quick Start
-
-### Initiate an M-Pesa Payment
 
 ```php
 use PayNexus\Facades\PayNexus;
 
-// Step 1: Get payment accounts to determine account type
-$accountsResponse = PayNexus::getPaymentAccounts();
-
-if (!$accountsResponse['success']) {
-    // Handle error
-    throw new Exception('Failed to get payment accounts: ' . $accountsResponse['message']);
-}
-
-$mpesaAccount = null;
-foreach ($accountsResponse['data'] as $account) {
-    if ($account['provider'] === 'mpesa') {
-        $mpesaAccount = $account;
-        break;
-    }
-}
-
-if (!$mpesaAccount) {
-    throw new Exception('No M-Pesa payment account found');
-}
-
-// Step 2: Validate phone number
-$phoneValidation = PayNexus::validatePhone('0746990866');
-
-if (!$phoneValidation['success'] || !$phoneValidation['data']['valid']) {
-    throw new Exception('Invalid phone number');
-}
-
-$normalizedPhone = $phoneValidation['data']['normalized'];
-
-// Step 3: Determine account reference based on account type
-if ($mpesaAccount['type'] === 'paybill') {
-    $accountReference = $mpesaAccount['account_number'];
-} elseif ($mpesaAccount['type'] === 'till') {
-    $accountReference = 'ORDER_' . time();
-}
-
-// Step 4: Initiate payment
-$result = PayNexus::pay([
-    'payment_account_id' => $mpesaAccount['id'],
-    'amount' => 1000,
-    'phone' => $normalizedPhone,
-    'account_reference' => $accountReference,
-    'description' => 'Order #12345',
+// 1. Initiate an M-Pesa STK Push payment
+$result = PayNexus::initiatePayment([
+    'amount'            => 1500,
+    'phone'             => '254712345678',
+    'account_reference' => 'ORD-1001',
+    'description'       => 'Order #1001 - Wireless Headphones',
 ]);
 
 if ($result['success']) {
-    // STK push sent — $result['data']['checkout_request_id']
+    $checkoutRequestId = $result['data']['checkout_request_id'];
+    $reference         = $result['data']['reference'];
+    echo "STK Push sent! Reference: {$reference}";
+}
+
+// 2. Check status immediately
+$status = PayNexus::getPaymentByCheckoutId($checkoutRequestId);
+echo $status['data']['status']; // 'pending', 'completed', 'failed'
+
+// 3. Or poll until completion (blocks up to 120s by default)
+$final = PayNexus::pollStatus($checkoutRequestId);
+if ($final['data']['status'] === 'completed') {
+    echo 'Payment completed!';
 }
 ```
 
-### Check Payment Status
+---
+
+## API Reference
+
+### Merchant
 
 ```php
-$status = PayNexus::status($checkoutRequestId);
-// $status['status'] => 'completed', 'pending', 'failed'
+// Get merchant details
+$merchant = PayNexus::getMerchant();
+// Returns: { success: true, data: { id, business_name, status, subscription_status, … } }
 ```
 
-### Embedded Payment Page
-
-Generate a hosted payment page URL:
+### Businesses
 
 ```php
-$url = PayNexus::paymentPage([
-    'amount' => 500,
-    'title' => 'Premium Subscription',
-    'description' => 'Monthly plan',
-    'customer_name' => 'John Doe',
-    'customer_email' => 'john@example.com',
-    'success_url' => route('payment.success'),
-    'cancel_url' => route('payment.cancel'),
+// List merchant businesses
+$businesses = PayNexus::getBusinesses();
+// Returns: { success: true, data: [{ id, business_name, business_email, status, … }] }
+```
+
+### Payment Accounts
+
+```php
+// List all payment accounts
+$accounts = PayNexus::getPaymentAccounts();
+// Returns: { success: true, data: [{ id, provider, type, account_name, till_number, … }] }
+```
+
+### Initiate Payment
+
+Two endpoints are available:
+
+```php
+// Option A: Generic payment initiation (recommended)
+// payment_account_id is auto-resolved from the API if not provided
+$result = PayNexus::initiatePayment([
+    'amount'            => 500,
+    'phone'             => '254712345678',
+    'account_reference' => 'INV-42',
+    'description'       => 'Invoice #42',
 ]);
 
-return redirect($url);
+// Option B: M-Pesa-specific endpoint (includes server-side phone validation)
+$result = PayNexus::initiateMpesaPayment([
+    'amount'            => 500,
+    'phone'             => '0712345678',   // accepts local format too
+    'account_reference' => 'INV-42',
+    'description'       => 'Invoice #42',
+    'remark'            => 'Website Payment',
+]);
+
+// You can also pass a specific payment_account_id if you have multiple accounts:
+// $result = PayNexus::initiatePayment(['payment_account_id' => 2, ...]);
+```
+
+**Response:**
+```json
+{
+    "success": true,
+    "data": {
+        "payment_id": 42,
+        "reference": "PNXABCD1234",
+        "checkout_request_id": "ws_CO_...",
+        "merchant_request_id": "...",
+        "amount": 500,
+        "currency": "KES",
+        "phone": "254712345678",
+        "status": "pending",
+        "response_code": "0",
+        "response_description": "Success. Request accepted for processing",
+        "customer_message": "Success. Request accepted for processing"
+    },
+    "message": "Payment initiated successfully"
+}
+```
+
+Both methods also create a **local `paynexus_payments` record** automatically.
+
+### Payment Status
+
+```php
+// By PayNexus reference
+$status = PayNexus::getPaymentByReference('PNXABCD1234');
+
+// By PayNexus payment ID
+$status = PayNexus::getPaymentById(42);
+
+// By M-Pesa checkout request ID (also syncs local record)
+$status = PayNexus::getPaymentByCheckoutId('ws_CO_...');
+
+// Real-time M-Pesa query via Daraja (most accurate, also syncs local record)
+$status = PayNexus::checkMpesaStatus('ws_CO_...');
+```
+
+### Poll for Completion
+
+Blocks until the payment reaches a terminal state or times out:
+
+```php
+$result = PayNexus::pollStatus(
+    checkoutRequestId: 'ws_CO_...',
+    intervalSeconds: 3,    // check every 3 seconds (default)
+    timeoutSeconds: 120,   // give up after 2 minutes (default)
+);
+
+if ($result['data']['status'] === 'completed') {
+    // Payment is done
+}
+```
+
+### List Payments
+
+```php
+$payments = PayNexus::listPayments([
+    'status'         => 'completed',
+    'payment_method' => 'mpesa',
+    'from_date'      => '2026-01-01',
+    'to_date'        => '2026-12-31',
+    'per_page'       => 50,
+]);
+```
+
+### Phone Validation
+
+```php
+$validation = PayNexus::validatePhone('0712345678');
+// { success: true, data: { valid: true, normalized: '254712345678' } }
 ```
 
 ### Webhooks
 
-The package registers a webhook route at `/paynexus/webhook` automatically. Implement listeners for payment events:
+```php
+// Register your webhook endpoint with PayNexus
+PayNexus::registerWebhook(
+    name: 'My App',
+    url: 'https://myapp.com/paynexus/webhook',
+    events: ['payment.completed', 'payment.failed']
+);
+
+// List webhooks
+$webhooks = PayNexus::listWebhooks();
+
+// Update a webhook
+PayNexus::updateWebhook(1, ['active' => false]);
+
+// Delete a webhook
+PayNexus::deleteWebhook(1);
+```
+
+---
+
+## Webhook Integration
+
+The plugin automatically registers a POST route at `/paynexus/webhook` (configurable via `PAYNEXUS_WEBHOOK_PATH`).
+
+**PayNexus sends this payload when a payment completes:**
+```json
+{
+    "event": "payment.completed",
+    "timestamp": "2026-05-22T10:00:00.000000Z",
+    "data": {
+        "payment_id": 42,
+        "reference": "PNXABCD1234",
+        "amount": "1500.00",
+        "currency": "KES",
+        "phone": "254712345678",
+        "status": "completed",
+        "transaction_id": "SH1234ABCDE",
+        "account_reference": "ORD-1001"
+    }
+}
+```
+
+The webhook controller:
+1. Verifies the `X-PayNexus-Signature` header (HMAC-SHA256 of the JSON body using your webhook secret).
+2. Finds or creates the matching `paynexus_payments` record.
+3. Updates the local record's status.
+4. Dispatches a Laravel event (`PaymentCompleted` or `PaymentFailed`).
+
+**Setup in PayNexus dashboard:**
+1. Go to **Webhooks** in your PayNexus merchant panel.
+2. Add a webhook pointing to `https://yourapp.com/paynexus/webhook`.
+3. Copy the generated secret and set `PAYNEXUS_WEBHOOK_SECRET` in your `.env`.
+
+---
+
+## Events
+
+| Event | When | Properties |
+|---|---|---|
+| `PayNexus\Events\PaymentCompleted` | Webhook reports `payment.completed` | `$payment` (PaynexusPayment), `$payload` (array) |
+| `PayNexus\Events\PaymentFailed` | Webhook reports `payment.failed` | `$payment` (PaynexusPayment), `$payload` (array), `$reason` (string) |
+| `PayNexus\Events\PaymentInitiated` | After `initiatePayment()` succeeds | `$payment` (PaynexusPayment) |
+
+**Register listeners in your `EventServiceProvider`:**
 
 ```php
-// In EventServiceProvider
 use PayNexus\Events\PaymentCompleted;
 use PayNexus\Events\PaymentFailed;
 
@@ -187,119 +346,427 @@ protected $listen = [
 ];
 ```
 
-### Blade Components
+---
 
-```blade
-<!-- Payment Button -->
-<x-paynexus::pay-button
-    :amount="1000"
-    phone="254746990866"
-    description="Order Payment"
-    reference="ORD-123"
-    class="bg-blue-500 text-white px-6 py-3 rounded-lg"
->
-    Pay KES 1,000
-</x-paynexus::pay-button>
-```
+## Local Payment Records
 
-## Filament Integration (Optional)
-
-If your project uses Filament, the package provides optional resources and widgets:
+Every payment initiated through the plugin creates a row in the `paynexus_payments` table.
 
 ```php
-// In your Filament PanelProvider
-->plugins([
-    \PayNexus\Filament\PayNexusPlugin::make(),
-])
+use PayNexus\Models\PaynexusPayment;
+
+// Find by reference
+$payment = PaynexusPayment::where('reference', 'PNXABCD1234')->first();
+
+// Find by checkout request ID
+$payment = PaynexusPayment::where('checkout_request_id', 'ws_CO_...')->first();
+
+// Query scopes
+$pending   = PaynexusPayment::pending()->get();
+$completed = PaynexusPayment::completed()->get();
+$failed    = PaynexusPayment::failed()->get();
+
+// Check state
+$payment->isPending();   // true/false
+$payment->isCompleted(); // true/false
+$payment->isTerminal();  // completed, failed, or timeout
+
+// Link to your models via polymorphic relation
+$payment->payable; // → App\Models\Order, App\Models\Invoice, etc.
 ```
 
-This adds:
-- **Payments Resource** — View and manage payments in your admin panel
-- **Revenue Widget** — Dashboard chart showing payment trends
-- **Payment Stats Widget** — Quick overview stats
+### Polymorphic Relationship
 
-## API Reference
+Link payments to any of your models:
 
-### `PayNexus::getPaymentAccounts(): array`
-Get available payment accounts from your merchant dashboard.
+```php
+// In your Order model
+class Order extends Model
+{
+    public function payments()
+    {
+        return $this->morphMany(\PayNexus\Models\PaynexusPayment::class, 'payable');
+    }
+}
 
-### `PayNexus::validatePhone(string $phone): array`
-Validate and normalize a phone number.
+// When initiating payment, set payable after creation:
+$result = PayNexus::initiatePayment([...]);
 
-| Parameter | Type | Required | Description |
-|-----------|------|----------|-------------|
-| phone | string | Yes | Phone number to validate |
+if ($result['success']) {
+    $localPayment = PaynexusPayment::where('checkout_request_id', $result['data']['checkout_request_id'])->first();
+    $localPayment->update([
+        'payable_type' => Order::class,
+        'payable_id'   => $order->id,
+    ]);
+}
+```
 
-### `PayNexus::pay(array $data): array`
-Initiate an M-Pesa STK Push payment.
+---
 
-| Parameter | Type | Required | Description |
-|-----------|------|----------|-------------|
-| payment_account_id | string | Yes | Payment account ID from getPaymentAccounts() |
-| amount | float | Yes | Payment amount |
-| phone | string | Yes | Normalized phone number |
-| account_reference | string | Yes | Account reference (paybill number or order ID) |
-| description | string | No | Payment description |
-| remark | string | No | Payment remark |
+## Ecommerce Integration Guide
 
-### `PayNexus::status(string $checkoutRequestId): array`
-Check payment status by checkout request ID.
+### Order Checkout Flow
 
-### `PayNexus::paymentPage(array $data): string`
-Generate a hosted payment page URL.
+Here is a complete end-to-end checkout flow for an ecommerce store.
 
-### `PayNexus::transactions(array $filters): array`
-List transactions with optional filters.
+**Step 1: Order Model Setup**
 
-## Events
+```php
+// app/Models/Order.php
+namespace App\Models;
 
-| Event | Description |
-|-------|-------------|
-| `PayNexus\Events\PaymentCompleted` | Fired when a payment succeeds |
-| `PayNexus\Events\PaymentFailed` | Fired when a payment fails |
+use Illuminate\Database\Eloquent\Model;
+use PayNexus\Models\PaynexusPayment;
+
+class Order extends Model
+{
+    protected $fillable = [
+        'user_id', 'order_number', 'total', 'currency', 'status',
+        'customer_name', 'customer_email', 'customer_phone',
+    ];
+
+    public function payments()
+    {
+        return $this->morphMany(PaynexusPayment::class, 'payable');
+    }
+
+    public function latestPayment()
+    {
+        return $this->morphOne(PaynexusPayment::class, 'payable')->latestOfMany();
+    }
+
+    public function isPaid(): bool
+    {
+        return $this->payments()->completed()->exists();
+    }
+
+    public function markAsPaid(): void
+    {
+        $this->update(['status' => 'paid']);
+    }
+}
+```
+
+**Step 2: Orders Migration**
+
+```php
+Schema::create('orders', function (Blueprint $table) {
+    $table->id();
+    $table->foreignId('user_id')->constrained()->cascadeOnDelete();
+    $table->string('order_number')->unique();
+    $table->decimal('total', 14, 2);
+    $table->string('currency', 10)->default('KES');
+    $table->string('status')->default('pending'); // pending, paid, shipped, cancelled
+    $table->string('customer_name');
+    $table->string('customer_email')->nullable();
+    $table->string('customer_phone');
+    $table->timestamps();
+});
+```
+
+### Cart Checkout Controller
+
+```php
+// app/Http/Controllers/CheckoutController.php
+namespace App\Http\Controllers;
+
+use App\Models\Order;
+use Illuminate\Http\Request;
+use PayNexus\Facades\PayNexus;
+use PayNexus\Models\PaynexusPayment;
+
+class CheckoutController extends Controller
+{
+    /**
+     * Step 1: Show checkout page with cart summary.
+     */
+    public function show(Request $request)
+    {
+        $cart = $request->user()->cart; // your cart logic
+        return view('checkout', compact('cart'));
+    }
+
+    /**
+     * Step 2: Create order and initiate M-Pesa payment.
+     */
+    public function pay(Request $request)
+    {
+        $request->validate([
+            'phone' => 'required|string',
+        ]);
+
+        // Create the order
+        $order = Order::create([
+            'user_id'        => $request->user()->id,
+            'order_number'   => 'ORD-' . strtoupper(uniqid()),
+            'total'          => $request->user()->cart->total(),
+            'customer_name'  => $request->user()->name,
+            'customer_email' => $request->user()->email,
+            'customer_phone' => $request->phone,
+        ]);
+
+        // Initiate M-Pesa STK Push
+        $result = PayNexus::initiatePayment([
+            'amount'            => $order->total,
+            'phone'             => $request->phone,
+            'account_reference' => $order->order_number,
+            'description'       => "Payment for {$order->order_number}",
+            'metadata'          => ['order_id' => $order->id],
+        ]);
+
+        if (!$result['success']) {
+            return back()->withErrors(['payment' => $result['message'] ?? 'Payment initiation failed.']);
+        }
+
+        // Link the local PaynexusPayment to the order
+        $checkoutRequestId = $result['data']['checkout_request_id'];
+        $localPayment = PaynexusPayment::where('checkout_request_id', $checkoutRequestId)->first();
+
+        if ($localPayment) {
+            $localPayment->update([
+                'payable_type' => Order::class,
+                'payable_id'   => $order->id,
+            ]);
+        }
+
+        // Redirect to a page that polls for payment status
+        return redirect()->route('checkout.status', [
+            'order'               => $order->id,
+            'checkout_request_id' => $checkoutRequestId,
+        ]);
+    }
+
+    /**
+     * Step 3: Show payment status page (polls via AJAX or Livewire).
+     */
+    public function status(Request $request, Order $order)
+    {
+        return view('checkout.status', [
+            'order'              => $order,
+            'checkoutRequestId'  => $request->query('checkout_request_id'),
+        ]);
+    }
+
+    /**
+     * AJAX endpoint: check payment status from the browser.
+     */
+    public function checkStatus(Request $request)
+    {
+        $request->validate(['checkout_request_id' => 'required|string']);
+
+        $result = PayNexus::getPaymentByCheckoutId($request->checkout_request_id);
+
+        $status = $result['data']['status'] ?? 'pending';
+
+        // If completed, mark the order as paid
+        if ($status === 'completed') {
+            $local = PaynexusPayment::where('checkout_request_id', $request->checkout_request_id)->first();
+            if ($local && $local->payable) {
+                $local->payable->markAsPaid();
+            }
+        }
+
+        return response()->json([
+            'status'  => $status,
+            'data'    => $result['data'] ?? [],
+        ]);
+    }
+}
+```
+
+**Routes:**
+```php
+// routes/web.php
+Route::middleware('auth')->group(function () {
+    Route::get('/checkout', [CheckoutController::class, 'show'])->name('checkout');
+    Route::post('/checkout/pay', [CheckoutController::class, 'pay'])->name('checkout.pay');
+    Route::get('/checkout/{order}/status', [CheckoutController::class, 'status'])->name('checkout.status');
+    Route::post('/checkout/check-status', [CheckoutController::class, 'checkStatus'])->name('checkout.check-status');
+});
+```
+
+### Payment Status Page (Livewire)
+
+If you use Livewire, here is a component that polls automatically:
+
+```php
+// app/Livewire/PaymentStatus.php
+namespace App\Livewire;
+
+use Livewire\Component;
+use PayNexus\Facades\PayNexus;
+use PayNexus\Models\PaynexusPayment;
+
+class PaymentStatus extends Component
+{
+    public string $checkoutRequestId;
+    public string $status = 'pending';
+    public ?string $transactionId = null;
+    public ?string $reference = null;
+
+    public function mount(string $checkoutRequestId)
+    {
+        $this->checkoutRequestId = $checkoutRequestId;
+        $this->checkPaymentStatus();
+    }
+
+    public function checkPaymentStatus(): void
+    {
+        $result = PayNexus::getPaymentByCheckoutId($this->checkoutRequestId);
+
+        $this->status = $result['data']['status'] ?? 'pending';
+        $this->transactionId = $result['data']['provider_transaction_id'] ?? null;
+        $this->reference = $result['data']['reference'] ?? null;
+
+        if ($this->status === 'completed') {
+            $local = PaynexusPayment::where('checkout_request_id', $this->checkoutRequestId)->first();
+            if ($local && $local->payable && method_exists($local->payable, 'markAsPaid')) {
+                $local->payable->markAsPaid();
+            }
+        }
+    }
+
+    public function render()
+    {
+        return view('livewire.payment-status');
+    }
+}
+```
+
+```blade
+{{-- resources/views/livewire/payment-status.blade.php --}}
+<div wire:poll.3s="checkPaymentStatus">
+    @if ($status === 'pending')
+        <div class="text-center p-8">
+            <div class="animate-spin h-12 w-12 border-4 border-blue-500 border-t-transparent rounded-full mx-auto mb-4"></div>
+            <h2 class="text-xl font-semibold">Waiting for payment...</h2>
+            <p class="text-gray-500 mt-2">Check your phone and enter your M-Pesa PIN to complete the payment.</p>
+        </div>
+    @elseif ($status === 'completed')
+        <div class="text-center p-8 bg-green-50 rounded-lg">
+            <svg class="h-16 w-16 text-green-500 mx-auto mb-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" />
+            </svg>
+            <h2 class="text-xl font-semibold text-green-700">Payment Successful!</h2>
+            @if ($transactionId)
+                <p class="text-gray-600 mt-2">M-Pesa Receipt: <strong>{{ $transactionId }}</strong></p>
+            @endif
+            @if ($reference)
+                <p class="text-gray-600">Reference: <strong>{{ $reference }}</strong></p>
+            @endif
+        </div>
+    @elseif ($status === 'failed')
+        <div class="text-center p-8 bg-red-50 rounded-lg">
+            <svg class="h-16 w-16 text-red-500 mx-auto mb-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+            </svg>
+            <h2 class="text-xl font-semibold text-red-700">Payment Failed</h2>
+            <p class="text-gray-600 mt-2">The payment was not completed. Please try again.</p>
+            <a href="{{ route('checkout') }}" class="mt-4 inline-block bg-red-600 text-white px-6 py-2 rounded-lg">
+                Try Again
+            </a>
+        </div>
+    @endif
+</div>
+```
+
+### Handling Webhooks in Your App
+
+```php
+// app/Listeners/HandlePaymentSuccess.php
+namespace App\Listeners;
+
+use PayNexus\Events\PaymentCompleted;
+
+class HandlePaymentSuccess
+{
+    public function handle(PaymentCompleted $event): void
+    {
+        $payment = $event->payment;
+
+        // Update the linked order
+        if ($payment->payable && method_exists($payment->payable, 'markAsPaid')) {
+            $payment->payable->markAsPaid();
+        }
+
+        // Send confirmation email, SMS, etc.
+        // Mail::to($payment->payable->customer_email)->send(new OrderConfirmation($payment->payable));
+    }
+}
+```
+
+```php
+// app/Listeners/HandlePaymentFailure.php
+namespace App\Listeners;
+
+use PayNexus\Events\PaymentFailed;
+
+class HandlePaymentFailure
+{
+    public function handle(PaymentFailed $event): void
+    {
+        $payment = $event->payment;
+
+        // Update order status
+        if ($payment->payable) {
+            $payment->payable->update(['status' => 'payment_failed']);
+        }
+
+        // Notify the customer
+        // Notification::send($payment->payable->user, new PaymentFailedNotification($event->reason));
+    }
+}
+```
+
+---
+
+## Configuration Reference
+
+| Key | Env Variable | Default | Description |
+|-----|-------------|---------|-------------|
+| `api_key` | `PAYNEXUS_API_KEY` | — | Your PayNexus secret key (`sk_…`) |
+| `base_url` | `PAYNEXUS_BASE_URL` | `https://paynexus.co.ke` | PayNexus API base URL |
+| `currency` | `PAYNEXUS_CURRENCY` | `KES` | Default currency |
+| `webhook.secret` | `PAYNEXUS_WEBHOOK_SECRET` | — | HMAC secret for webhook signature verification |
+| `webhook.path` | `PAYNEXUS_WEBHOOK_PATH` | `/paynexus/webhook` | Webhook receiver route |
+| `webhook.tolerance` | — | `300` | Max age (seconds) for webhook timestamp |
+| `polling.interval` | `PAYNEXUS_POLL_INTERVAL` | `3` | Seconds between `pollStatus` queries |
+| `polling.timeout` | `PAYNEXUS_POLL_TIMEOUT` | `120` | Max seconds `pollStatus` will block |
+| `http.timeout` | `PAYNEXUS_HTTP_TIMEOUT` | `30` | HTTP request timeout (seconds) |
+| `http.retry_times` | `PAYNEXUS_HTTP_RETRIES` | `2` | Number of retries on connection failure |
+| `http.retry_sleep` | `PAYNEXUS_HTTP_RETRY_SLEEP` | `500` | Milliseconds between retries |
+| `log_channel` | `PAYNEXUS_LOG_CHANNEL` | `null` | Custom log channel |
+
+---
 
 ## Troubleshooting
 
-### Common Issues
+### "PayNexus API key is required"
+- Set `PAYNEXUS_API_KEY` in your `.env`.
+- Run `php artisan config:clear` after changing environment variables.
 
-1. **"PayNexus configuration key 'secret_key' is required"**
-   - Ensure you've set `PAYNEXUS_SECRET_KEY` in your `.env` file
-   - Make sure the secret key starts with `sk_`
-   - Run `php artisan config:clear` after updating environment variables
+### "Unable to reach PayNexus API"
+- Check your internet connection.
+- Verify `PAYNEXUS_BASE_URL` is correct (`https://paynexus.co.ke`, no trailing `/api`).
+- Test connectivity: `curl -H "X-API-Key: sk_..." https://paynexus.co.ke/api/merchant`
 
-2. **"Connection error: Unable to reach PayNexus API"**
-   - Check your internet connection
-   - Verify `PAYNEXUS_BASE_URL` is correct
-   - Ensure your API keys are valid
+### "Invalid PayNexus webhook signature"
+- Ensure `PAYNEXUS_WEBHOOK_SECRET` matches the secret shown in PayNexus when you created the webhook.
+- The webhook URL must be publicly accessible (PayNexus needs to reach it).
 
-3. **Filament resources not showing**
-   - Set `PAYNEXUS_FILAMENT_ENABLED=true` in your `.env`
-   - Ensure you've registered the plugin in your PanelProvider
-   - Clear caches: `php artisan config:clear && php artisan filament:cache`
+### Payment stays "pending"
+- The customer may not have confirmed the STK push on their phone.
+- Call `PayNexus::checkMpesaStatus($checkoutRequestId)` to query M-Pesa directly.
+- Check that your PayNexus callback URL is correctly configured in the M-Pesa Daraja portal.
 
-4. **Webhook signature verification failing**
-   - Ensure `PAYNEXUS_WEBHOOK_SECRET` matches your PayNexus dashboard settings
-   - Check that your webhook URL is accessible from the internet
+### Local record not updating
+- Ensure your webhook endpoint is correctly registered with PayNexus.
+- Check `storage/logs/laravel.log` for `[PayNexus Webhook]` entries.
+- Verify your `.env` has `PAYNEXUS_WEBHOOK_SECRET` set correctly.
+- You can manually sync by calling `PayNexus::getPaymentByCheckoutId(...)`.
 
-### Debug Mode
-
-To enable debug logging, set a log channel:
-
-```env
-PAYNEXUS_LOG_CHANNEL=paynexus
-```
-
-Then configure the channel in `config/logging.php`.
-
-## Upgrade Guide
-
-### From v1.x to v2.x
-
-1. **Refund functionality removed** - If you were using refund methods, they are no longer available
-2. **Filament integration is now opt-in** - You must explicitly enable it in configuration
-3. **Better error handling** - Error messages are now more descriptive
-4. **Configuration validation** - Invalid configurations will throw exceptions during registration
+---
 
 ## License
 
-MIT
+MIT — see [LICENSE](LICENSE).

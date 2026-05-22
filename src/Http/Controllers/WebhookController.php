@@ -5,51 +5,139 @@ namespace PayNexus\Http\Controllers;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
+use Illuminate\Support\Facades\Log;
 use PayNexus\Events\PaymentCompleted;
 use PayNexus\Events\PaymentFailed;
-use PayNexus\PayNexusClient;
+use PayNexus\Models\PaynexusPayment;
 
 class WebhookController extends Controller
 {
+    /**
+     * Handle incoming PayNexus webhook.
+     *
+     * PayNexus sends:
+     * {
+     *   "event": "payment.completed",
+     *   "timestamp": "2026-05-22T10:00:00.000000Z",
+     *   "data": {
+     *     "payment_id": 42,
+     *     "merchant_id": 1,
+     *     "reference": "PNX…",
+     *     "amount": "1000.00",
+     *     "currency": "KES",
+     *     "phone": "254…",
+     *     "status": "completed",
+     *     "account_reference": "…",
+     *     "transaction_id": "…",
+     *     "mpesa_receipt": "…",
+     *     "created_at": "…",
+     *     "updated_at": "…"
+     *   }
+     * }
+     */
     public function handle(Request $request): JsonResponse
     {
         $payload = $request->all();
-        $signature = $request->header('X-PayNexus-Signature', '');
-
-        // Verify signature
-        $client = app(PayNexusClient::class);
-        if (config('paynexus.webhook.secret') && !$client->verifyWebhookSignature($request->getContent(), $signature)) {
-            return response()->json(['error' => 'Invalid signature'], 403);
-        }
 
         $event = $payload['event'] ?? $payload['status'] ?? 'unknown';
+        $data  = $payload['data'] ?? $payload;
 
-        match ($event) {
-            'payment.completed', 'completed' => $this->handleCompleted($payload),
-            'payment.failed', 'failed' => $this->handleFailed($payload),
+        $reference         = $data['reference'] ?? null;
+        $checkoutRequestId = $data['checkout_request_id'] ?? null;
+        $paymentId         = $data['payment_id'] ?? null;
+
+        $local = $this->findLocalPayment($reference, $checkoutRequestId, $paymentId);
+
+        if (!$local) {
+            Log::info('[PayNexus Webhook] No local record found, creating one', [
+                'reference' => $reference,
+                'event'     => $event,
+            ]);
+
+            $local = PaynexusPayment::create([
+                'paynexus_payment_id' => $paymentId,
+                'reference'           => $reference,
+                'checkout_request_id' => $checkoutRequestId,
+                'transaction_id'      => $data['transaction_id'] ?? $data['mpesa_receipt'] ?? null,
+                'amount'              => $data['amount'] ?? 0,
+                'currency'            => $data['currency'] ?? 'KES',
+                'phone'               => $data['phone'] ?? null,
+                'status'              => $this->resolveStatus($event),
+                'provider_reference'  => $data['provider_reference'] ?? null,
+                'failure_reason'      => $data['failure_reason'] ?? null,
+                'payer_name'          => $data['payer_name'] ?? null,
+                'account_reference'   => $data['account_reference'] ?? null,
+            ]);
+        }
+
+        match (true) {
+            in_array($event, ['payment.completed', 'completed']) => $this->handleCompleted($local, $data),
+            in_array($event, ['payment.failed', 'failed'])       => $this->handleFailed($local, $data),
             default => null,
         };
 
         return response()->json(['received' => true]);
     }
 
-    protected function handleCompleted(array $payload): void
+    protected function handleCompleted(PaynexusPayment $payment, array $data): void
     {
-        PaymentCompleted::dispatch(
-            payload: $payload,
-            transactionId: $payload['transaction_id'] ?? '',
-            amount: (float) ($payload['amount'] ?? 0),
-            phone: $payload['phone'] ?? '',
-            reference: $payload['reference'] ?? null,
-        );
+        $payment->update([
+            'status'             => 'completed',
+            'transaction_id'     => $data['transaction_id'] ?? $data['mpesa_receipt'] ?? $payment->transaction_id,
+            'provider_reference' => $data['provider_reference'] ?? $payment->provider_reference,
+            'payer_name'         => $data['payer_name'] ?? $payment->payer_name,
+        ]);
+
+        PaymentCompleted::dispatch($payment->fresh(), $data);
     }
 
-    protected function handleFailed(array $payload): void
+    protected function handleFailed(PaynexusPayment $payment, array $data): void
     {
-        PaymentFailed::dispatch(
-            payload: $payload,
-            reason: $payload['reason'] ?? $payload['provider_reference'] ?? 'Unknown',
-            reference: $payload['reference'] ?? null,
-        );
+        $reason = $data['failure_reason']
+            ?? $data['reason']
+            ?? $data['provider_reference']
+            ?? 'Unknown';
+
+        $payment->update([
+            'status'         => 'failed',
+            'failure_reason' => $reason,
+        ]);
+
+        PaymentFailed::dispatch($payment->fresh(), $data, $reason);
+    }
+
+    protected function findLocalPayment(?string $reference, ?string $checkoutRequestId, $paymentId): ?PaynexusPayment
+    {
+        if ($reference) {
+            $record = PaynexusPayment::where('reference', $reference)->first();
+            if ($record) {
+                return $record;
+            }
+        }
+
+        if ($checkoutRequestId) {
+            $record = PaynexusPayment::where('checkout_request_id', $checkoutRequestId)->first();
+            if ($record) {
+                return $record;
+            }
+        }
+
+        if ($paymentId) {
+            $record = PaynexusPayment::where('paynexus_payment_id', $paymentId)->first();
+            if ($record) {
+                return $record;
+            }
+        }
+
+        return null;
+    }
+
+    protected function resolveStatus(string $event): string
+    {
+        return match (true) {
+            str_contains($event, 'completed') => 'completed',
+            str_contains($event, 'failed')    => 'failed',
+            default                            => 'pending',
+        };
     }
 }
