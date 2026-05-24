@@ -28,12 +28,19 @@ class WebhookController extends Controller
      *     "phone": "254…",
      *     "status": "completed",
      *     "account_reference": "…",
-     *     "transaction_id": "…",
-     *     "mpesa_receipt": "…",
+     *     "checkout_request_id": "ws_CO_…",
+     *     "transaction_id": "SH1234ABCDE",
+     *     "provider_transaction_id": "SH1234ABCDE",
+     *     "provider_reference": "…",
+     *     "payer_name": "JOHN DOE",
      *     "created_at": "…",
      *     "updated_at": "…"
      *   }
      * }
+     *
+     * Headers:
+     *   X-PayNexus-Signature: HMAC-SHA256 of JSON body
+     *   X-PayNexus-Timestamp: Unix timestamp for replay protection
      */
     public function handle(Request $request): JsonResponse
     {
@@ -58,7 +65,7 @@ class WebhookController extends Controller
                 'paynexus_payment_id' => $paymentId,
                 'reference'           => $reference,
                 'checkout_request_id' => $checkoutRequestId,
-                'transaction_id'      => $data['transaction_id'] ?? $data['mpesa_receipt'] ?? null,
+                'transaction_id'      => $data['transaction_id'] ?? $data['provider_transaction_id'] ?? null,
                 'amount'              => $data['amount'] ?? 0,
                 'currency'            => $data['currency'] ?? 'KES',
                 'phone'               => $data['phone'] ?? null,
@@ -83,7 +90,7 @@ class WebhookController extends Controller
     {
         $payment->update([
             'status'             => 'completed',
-            'transaction_id'     => $data['transaction_id'] ?? $data['mpesa_receipt'] ?? $payment->transaction_id,
+            'transaction_id'     => $data['transaction_id'] ?? $data['provider_transaction_id'] ?? $payment->transaction_id,
             'provider_reference' => $data['provider_reference'] ?? $payment->provider_reference,
             'payer_name'         => $data['payer_name'] ?? $payment->payer_name,
         ]);

@@ -298,22 +298,36 @@ The plugin automatically registers a POST route at `/paynexus/webhook` (configur
     "timestamp": "2026-05-22T10:00:00.000000Z",
     "data": {
         "payment_id": 42,
+        "merchant_id": 1,
         "reference": "PNXABCD1234",
         "amount": "1500.00",
         "currency": "KES",
         "phone": "254712345678",
         "status": "completed",
+        "account_reference": "ORD-1001",
+        "checkout_request_id": "ws_CO_20260522100000123456",
         "transaction_id": "SH1234ABCDE",
-        "account_reference": "ORD-1001"
+        "provider_transaction_id": "SH1234ABCDE",
+        "provider_reference": "SH1234ABCDE",
+        "payer_name": "JOHN DOE",
+        "created_at": "2026-05-22T09:59:00.000000Z",
+        "updated_at": "2026-05-22T10:00:00.000000Z"
     }
 }
 ```
 
+**Headers sent with each webhook:**
+| Header | Description |
+|---|---|
+| `X-PayNexus-Signature` | HMAC-SHA256 of the JSON body using your webhook secret |
+| `X-PayNexus-Timestamp` | Unix timestamp — used for replay protection |
+
 The webhook controller:
 1. Verifies the `X-PayNexus-Signature` header (HMAC-SHA256 of the JSON body using your webhook secret).
-2. Finds or creates the matching `paynexus_payments` record.
-3. Updates the local record's status.
-4. Dispatches a Laravel event (`PaymentCompleted` or `PaymentFailed`).
+2. Checks `X-PayNexus-Timestamp` for replay protection (rejects payloads older than 5 minutes by default).
+3. Finds or creates the matching `paynexus_payments` record.
+4. Updates the local record's status.
+5. Dispatches a Laravel event (`PaymentCompleted` or `PaymentFailed`).
 
 **Setup in PayNexus dashboard:**
 1. Go to **Webhooks** in your PayNexus merchant panel.

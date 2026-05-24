@@ -6,6 +6,7 @@ use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use PayNexus\Events\PaymentInitiated;
 use PayNexus\Exceptions\PayNexusApiException;
 use PayNexus\Exceptions\PayNexusAuthException;
 use PayNexus\Exceptions\PayNexusConnectionException;
@@ -99,7 +100,7 @@ class PayNexusClient
         if ($result['success'] ?? false) {
             $paymentData = $result['data'] ?? [];
 
-            PaynexusPayment::create([
+            $local = PaynexusPayment::create([
                 'paynexus_payment_id'  => $paymentData['payment_id'] ?? null,
                 'reference'            => $paymentData['reference'] ?? null,
                 'checkout_request_id'  => $paymentData['checkout_request_id'] ?? null,
@@ -112,6 +113,8 @@ class PayNexusClient
                 'status'               => 'pending',
                 'metadata'             => $data['metadata'] ?? null,
             ]);
+
+            PaymentInitiated::dispatch($local);
         }
 
         return $result;
@@ -160,7 +163,7 @@ class PayNexusClient
         if ($result['success'] ?? false) {
             $paymentData = $result['data'] ?? $result;
 
-            PaynexusPayment::create([
+            $local = PaynexusPayment::create([
                 'paynexus_payment_id'  => $paymentData['payment_id'] ?? null,
                 'reference'            => $paymentData['reference'] ?? null,
                 'checkout_request_id'  => $paymentData['checkout_request_id'] ?? null,
@@ -173,6 +176,8 @@ class PayNexusClient
                 'status'               => 'pending',
                 'metadata'             => $data['metadata'] ?? null,
             ]);
+
+            PaymentInitiated::dispatch($local);
         }
 
         return $result;
