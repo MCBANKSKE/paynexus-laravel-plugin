@@ -65,6 +65,12 @@ A powerful client SDK that connects your Laravel application to the PayNexus pay
   - [Cart Checkout Controller](#cart-checkout-controller)
   - [Payment Status Page (Livewire)](#payment-status-page-livewire)
   - [Handling Webhooks in Your App](#handling-webhooks-in-your-app)
+  - [Subscription Integration](#subscription-integration)
+  - [Manual Payment Verification](#manual-payment-verification)
+- [Error Handling](#error-handling)
+- [Testing](#testing)
+- [JavaScript Polling](#javascript-polling)
+- [Custom Webhook Handler](#custom-webhook-handler)
 - [Configuration Reference](#configuration-reference)
 - [Getting API Keys](#getting-api-keys)
 - [Support](#support)
@@ -895,9 +901,284 @@ class HandlePaymentFailure
 }
 ```
 
+### 🔄 Subscription Integration
+
+For subscription-based applications:
+
+**Subscription Model:**
+
+```php
+// app/Models/Subscription.php
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Model;
+use PayNexus\Models\PaynexusPayment;
+
+class Subscription extends Model
+{
+    protected $fillable = [
+        'user_id',
+        'plan_id',
+        'status',
+        'expires_at',
+    ];
+
+    public function payments()
+    {
+        return $this->morphMany(PaynexusPayment::class, 'payable');
+    }
+
+    public function activate()
+    {
+        $this->update([
+            'status' => 'active',
+            'expires_at' => now()->addMonth(),
+        ]);
+    }
+}
+```
+
+**Subscription Payment Controller:**
+
+```php
+// app/Http/Controllers/SubscriptionController.php
+public function renew(Request $request)
+{
+    $subscription = $request->user()->subscription;
+
+    $result = PayNexus::initiatePayment([
+        'amount' => 1000,
+        'phone' => $request->user()->phone,
+        'account_reference' => "SUB-{$subscription->id}",
+        'description' => 'Subscription renewal',
+    ]);
+
+    if ($result['success']) {
+        $payment = PaynexusPayment::where(
+            'checkout_request_id',
+            $result['data']['checkout_request_id']
+        )->first();
+
+        $payment->update([
+            'payable_type' => Subscription::class,
+            'payable_id' => $subscription->id,
+        ]);
+    }
+
+    return back();
+}
+```
+
+### � Manual Payment Verification
+
+For payments that require manual admin review:
+
+```php
+// app/Http/Controllers/Admin/PaymentController.php
+public function verifyPayment(Request $request, $id)
+{
+    $payment = PaynexusPayment::findOrFail($id);
+
+    $payment->markVerified(
+        verifiedAmount: $request->verified_amount,
+        verifiedPhone: $request->verified_phone,
+        verificationMethod: 'manual_admin'
+    );
+
+    return back()->with('success', 'Payment verified successfully');
+}
+
+public function confirmPayment(Request $request, $id)
+{
+    $payment = PaynexusPayment::findOrFail($id);
+
+    $payment->markManuallyConfirmed(auth()->user()->email);
+
+    // Update linked order
+    if ($payment->payable && method_exists($payment->payable, 'markAsPaid')) {
+        $payment->payable->markAsPaid();
+    }
+
+    return back()->with('success', 'Payment confirmed successfully');
+}
+```
+
 ---
 
-## 🔧 Configuration Reference
+## ⚠️ Error Handling
+
+The plugin provides specific exceptions for different error scenarios:
+
+```php
+use PayNexus\Exceptions\PayNexusAuthException;
+use PayNexus\Exceptions\PayNexusConnectionException;
+use PayNexus\Exceptions\PayNexusApiException;
+
+try {
+    $result = PayNexus::initiatePayment([
+        'amount' => 1000,
+        'phone' => '254712345678',
+        'account_reference' => 'TEST',
+    ]);
+
+    if (!$result['success']) {
+        Log::error('Payment initiation failed', [
+            'message' => $result['message'],
+            'error' => $result['error'] ?? null,
+        ]);
+        return back()->with('error', 'Payment failed. Please try again.');
+    }
+
+} catch (PayNexusAuthException $e) {
+    Log::error('Authentication error', ['message' => $e->getMessage()]);
+    return back()->with('error', 'API authentication failed. Check your API keys.');
+
+} catch (PayNexusConnectionException $e) {
+    Log::error('Connection error', ['message' => $e->getMessage()]);
+    return back()->with('error', 'Could not connect to payment gateway. Please try again.');
+
+} catch (PayNexusApiException $e) {
+    Log::error('API error', ['message' => $e->getMessage()]);
+    return back()->with('error', 'Payment gateway error. Please try again.');
+}
+```
+
+---
+
+## 🧪 Testing
+
+### Mocking HTTP Requests
+
+```php
+// tests/Feature/PaymentTest.php
+use PayNexus\Facades\PayNexus;
+use Illuminate\Support\Facades\Http;
+
+test('payment can be initiated', function () {
+    // Mock the HTTP client
+    Http::fake([
+        'paynexus.co.ke/*' => Http::response([
+            'success' => true,
+            'data' => [
+                'payment_id' => 123,
+                'reference' => 'PNXTEST',
+                'checkout_request_id' => 'ws_CO_test',
+            ],
+        ]),
+    ]);
+
+    $result = PayNexus::initiatePayment([
+        'amount' => 1000,
+        'phone' => '254712345678',
+        'account_reference' => 'TEST',
+    ]);
+
+    expect($result['success'])->toBeTrue();
+    expect($result['data']['checkout_request_id'])->toBe('ws_CO_test');
+});
+```
+
+---
+
+## 🌐 JavaScript Polling
+
+For client-side payment status polling:
+
+```javascript
+// resources/js/payment-status.js
+function pollPaymentStatus(checkoutRequestId) {
+    const interval = setInterval(async () => {
+        try {
+            const response = await fetch(`/api/payment/status/${checkoutRequestId}`);
+            const data = await response.json();
+
+            if (data.status === 'completed') {
+                clearInterval(interval);
+                window.location.href = '/payment/success';
+            } else if (data.status === 'failed') {
+                clearInterval(interval);
+                window.location.href = '/payment/failed';
+            }
+        } catch (error) {
+            console.error('Error checking payment status:', error);
+        }
+    }, 3000); // Check every 3 seconds
+}
+
+// Usage
+pollPaymentStatus('ws_CO_123456789');
+```
+
+---
+
+## � Custom Webhook Handler
+
+If you need custom webhook handling beyond the built-in controller:
+
+```php
+// app/Http/Controllers/CustomWebhookController.php
+namespace App\Http\Controllers;
+
+use Illuminate\Http\Request;
+use PayNexus\Facades\PayNexus;
+use PayNexus\Models\PaynexusPayment;
+
+class CustomWebhookController extends Controller
+{
+    public function handle(Request $request)
+    {
+        // Verify signature
+        $signature = $request->header('X-PayNexus-Signature');
+        $payload = $request->getContent();
+        $secret = config('paynexus.webhook.secret');
+
+        $expected = hash_hmac('sha256', $payload, $secret);
+
+        if (!hash_equals($expected, $signature)) {
+            return response()->json(['error' => 'Invalid signature'], 403);
+        }
+
+        $data = $request->all();
+        $event = $data['event'] ?? 'unknown';
+
+        // Find or create payment
+        $payment = PaynexusPayment::where(
+            'reference',
+            $data['data']['reference'] ?? null
+        )->first();
+
+        if (!$payment) {
+            $payment = PaynexusPayment::create([
+                'reference' => $data['data']['reference'],
+                'amount' => $data['data']['amount'],
+                'status' => $event === 'payment.completed' ? 'completed' : 'failed',
+            ]);
+        }
+
+        // Handle event
+        if ($event === 'payment.completed') {
+            $payment->markCompleted(
+                $data['data']['transaction_id'] ?? null,
+                $data['data']['provider_reference'] ?? null
+            );
+        }
+
+        return response()->json(['received' => true]);
+    }
+}
+```
+
+Register your custom webhook route:
+
+```php
+// routes/web.php
+Route::post('/webhooks/paynexus', [CustomWebhookController::class, 'handle'])
+    ->withoutMiddleware([\App\Http\Middleware\VerifyCsrfToken::class]);
+```
+
+---
+
+## �� Configuration Reference
 
 | Key | Env Variable | Default | Description |
 |-----|-------------|---------|-------------|
@@ -914,6 +1195,42 @@ class HandlePaymentFailure
 | `http.retry_times` | `PAYNEXUS_HTTP_RETRIES` | `2` | Number of retries on connection failure |
 | `http.retry_sleep` | `PAYNEXUS_HTTP_RETRY_SLEEP` | `500` | Milliseconds between retries |
 | `log_channel` | `PAYNEXUS_LOG_CHANNEL` | `null` | Custom log channel |
+
+### Advanced Configuration Options
+
+**Custom Webhook Path:**
+```env
+PAYNEXUS_WEBHOOK_PATH=/custom/webhook/path
+```
+
+**Custom Polling Settings:**
+```env
+PAYNEXUS_POLL_INTERVAL=5  # Check every 5 seconds
+PAYNEXUS_POLL_TIMEOUT=180 # Timeout after 3 minutes
+```
+
+**HTTP Client Settings:**
+```env
+PAYNEXUS_HTTP_TIMEOUT=60      # 60 second timeout
+PAYNEXUS_HTTP_RETRIES=3        # Retry 3 times
+PAYNEXUS_HTTP_RETRY_SLEEP=1000 # Wait 1 second between retries
+```
+
+**Custom Log Channel:**
+```env
+PAYNEXUS_LOG_CHANNEL=paynexus
+```
+
+Then in `config/logging.php`:
+```php
+'channels' => [
+    'paynexus' => [
+        'driver' => 'daily',
+        'path' => storage_path('logs/paynexus.log'),
+        'level' => 'info',
+    ],
+],
+```
 
 ## 🔑 Getting API Keys
 
