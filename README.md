@@ -1236,13 +1236,16 @@ Then in `config/logging.php`:
 
 To use this plugin, you need API keys from the PayNexus platform:
 
-1. **Sign up** at [paynexus.co.ke](https://paynexus.co.ke) to create a merchant account
-2. **Navigate to API Keys** in your merchant dashboard
-3. **Generate keys**:
+1. **Register** at [paynexus.co.ke](https://paynexus.co.ke) to create an account
+2. **Choose a subscription plan** that fits your needs
+3. **Navigate to the merchant panel** after registration
+4. **Create a business** in your merchant dashboard
+5. **Add a payment account** (e.g., M-Pesa till number) to your business
+6. **Navigate to API Keys** and select the appropriate API key for the specific payment account you created
    - **Secret Key (`sk_`)**: For initiating payments and write operations. Keep this server-side only.
    - **Public Key (`pk_`)**: For read operations like checking payment status. Safe to use in client-side code.
-4. **Configure webhook** in PayNexus dashboard pointing to `https://yourapp.com/paynexus/webhook`
-5. **Copy the webhook secret** and set `PAYNEXUS_WEBHOOK_SECRET` in your `.env`
+7. **Configure webhook** in PayNexus dashboard pointing to `https://yourapp.com/paynexus/webhook`
+8. **Copy the webhook secret** and set `PAYNEXUS_WEBHOOK_SECRET` in your `.env`
 
 ## 💬 Support
 
