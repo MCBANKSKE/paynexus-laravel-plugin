@@ -4,17 +4,22 @@ return [
 
     /*
     |--------------------------------------------------------------------------
-    | PayNexus API Key
+    | PayNexus API Keys
     |--------------------------------------------------------------------------
     |
-    | Your PayNexus API key (secret key). Obtain this from the PayNexus
-    | merchant dashboard at https://paynexus.co.ke/merchant/merchant-api-keys
+    | Your PayNexus API keys. Obtain these from the PayNexus merchant dashboard
+    | at https://paynexus.co.ke/merchant/merchant-api-keys
     |
-    | Keys prefixed with sk_ have full write access (initiate payments, manage
-    | webhooks). Keys prefixed with pk_ are read-only.
+    | Secret Key (sk_): Required for write operations (initiate payments, manage
+    | webhooks). Must be kept server-side only.
+    |
+    | Public Key (pk_): Optional, for read operations only (merchant info, payment
+    | status). Safe to use in client-side code. Enforced as read-only at the
+    | middleware level.
     |
     */
-    'api_key' => env('PAYNEXUS_API_KEY', ''),
+    'secret_key' => env('PAYNEXUS_SECRET_KEY', env('PAYNEXUS_API_KEY', '')),
+    'public_key' => env('PAYNEXUS_PUBLIC_KEY', ''),
 
     /*
     |--------------------------------------------------------------------------

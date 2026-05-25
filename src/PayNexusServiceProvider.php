@@ -15,8 +15,9 @@ class PayNexusServiceProvider extends ServiceProvider
             $this->validateConfig();
 
             return new PayNexusClient(
-                apiKey:  config('paynexus.api_key'),
-                baseUrl: config('paynexus.base_url'),
+                secretKey: config('paynexus.secret_key'),
+                baseUrl:  config('paynexus.base_url'),
+                publicKey: config('paynexus.public_key'),
             );
         });
 
@@ -46,11 +47,11 @@ class PayNexusServiceProvider extends ServiceProvider
 
     protected function validateConfig(): void
     {
-        $apiKey = config('paynexus.api_key');
+        $secretKey = config('paynexus.secret_key');
 
-        if (empty($apiKey)) {
+        if (empty($secretKey)) {
             throw new \InvalidArgumentException(
-                'PayNexus API key is required. Set PAYNEXUS_API_KEY in your .env file.'
+                'PayNexus secret key is required. Set PAYNEXUS_SECRET_KEY (or PAYNEXUS_API_KEY for backwards compatibility) in your .env file.'
             );
         }
 

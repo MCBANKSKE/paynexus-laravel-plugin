@@ -31,6 +31,19 @@ return new class extends Migration
             $table->text('failure_reason')->nullable();
             $table->string('payer_name')->nullable();
 
+            // Verification fields (for reconciling with payment provider)
+            $table->decimal('verified_amount', 10, 2)->nullable();
+            $table->string('verified_phone')->nullable();
+            $table->datetime('verified_date')->nullable();
+            $table->string('verification_method')->nullable();
+
+            // Confirmation fields
+            $table->string('user_message')->nullable();
+            $table->boolean('retry_possible')->default(false);
+            $table->boolean('confirmed_manually')->default(false);
+            $table->timestamp('confirmed_at')->nullable();
+            $table->string('confirmed_by')->nullable();
+
             // Polymorphic relation (link to Order, Invoice, etc.)
             $table->nullableMorphs('payable');
 

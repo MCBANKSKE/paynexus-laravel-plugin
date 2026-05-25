@@ -14,12 +14,14 @@ use PayNexus\Models\PaynexusPayment;
 
 class PayNexusClient
 {
-    protected string $apiKey;
+    protected string $secretKey;
+    protected string $publicKey;
     protected string $baseUrl;
 
-    public function __construct(string $apiKey, string $baseUrl)
+    public function __construct(string $secretKey, string $baseUrl, string $publicKey = '')
     {
-        $this->apiKey = $apiKey;
+        $this->secretKey = $secretKey;
+        $this->publicKey = $publicKey;
         $this->baseUrl = rtrim($baseUrl, '/');
     }
 
@@ -209,7 +211,7 @@ class PayNexusClient
      */
     public function getPaymentByCheckoutId(string $checkoutRequestId): array
     {
-        $result = $this->post('/api/payments/status-by-checkout-id', [
+        $result = $this->postRead('/api/payments/status-by-checkout-id', [
             'checkout_request_id' => $checkoutRequestId,
         ]);
 
@@ -224,7 +226,7 @@ class PayNexusClient
      */
     public function checkMpesaStatus(string $checkoutRequestId): array
     {
-        $result = $this->post('/api/mpesa/payment/status', [
+        $result = $this->postRead('/api/mpesa/payment/status', [
             'checkout_request_id' => $checkoutRequestId,
         ]);
 
@@ -355,7 +357,7 @@ class PayNexusClient
      */
     public function validatePhone(string $phone): array
     {
-        return $this->post('/api/mpesa/validate-phone', [
+        return $this->postRead('/api/mpesa/validate-phone', [
             'phone' => $phone,
         ]);
     }
@@ -470,7 +472,26 @@ class PayNexusClient
         $sleep   = (int) config('paynexus.http.retry_sleep', 500);
 
         return Http::withHeaders([
-                'X-API-Key'    => $this->apiKey,
+                'X-API-Key'    => $this->secretKey,
+                'Accept'       => 'application/json',
+                'Content-Type' => 'application/json',
+            ])
+            ->timeout($timeout)
+            ->retry($retries, $sleep, function (\Exception $e) {
+                return $e instanceof \Illuminate\Http\Client\ConnectionException;
+            });
+    }
+
+    protected function httpWithPublicKey(): PendingRequest
+    {
+        $timeout = (int) config('paynexus.http.timeout', 30);
+        $retries = (int) config('paynexus.http.retry_times', 2);
+        $sleep   = (int) config('paynexus.http.retry_sleep', 500);
+
+        $apiKey = $this->publicKey ?: $this->secretKey;
+
+        return Http::withHeaders([
+                'X-API-Key'    => $apiKey,
                 'Accept'       => 'application/json',
                 'Content-Type' => 'application/json',
             ])
@@ -482,12 +503,17 @@ class PayNexusClient
 
     protected function get(string $endpoint, array $query = []): array
     {
-        return $this->request('GET', $endpoint, query: $query);
+        return $this->request('GET', $endpoint, query: $query, usePublicKey: true);
     }
 
     protected function post(string $endpoint, array $data = []): array
     {
         return $this->request('POST', $endpoint, data: $data);
+    }
+
+    protected function postRead(string $endpoint, array $data = []): array
+    {
+        return $this->request('POST', $endpoint, data: $data, usePublicKey: true);
     }
 
     protected function put(string $endpoint, array $data = []): array
@@ -500,12 +526,12 @@ class PayNexusClient
         return $this->request('DELETE', $endpoint);
     }
 
-    protected function request(string $method, string $endpoint, array $data = [], array $query = []): array
+    protected function request(string $method, string $endpoint, array $data = [], array $query = [], bool $usePublicKey = false): array
     {
         $url = $this->baseUrl . $endpoint;
 
         try {
-            $http = $this->http();
+            $http = $usePublicKey ? $this->httpWithPublicKey() : $this->http();
 
             /** @var Response $response */
             $response = match (strtoupper($method)) {

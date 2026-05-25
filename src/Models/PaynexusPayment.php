@@ -23,14 +23,28 @@ class PaynexusPayment extends Model
         'provider_reference',
         'failure_reason',
         'payer_name',
+        'verified_amount',
+        'verified_phone',
+        'verified_date',
+        'verification_method',
+        'user_message',
+        'retry_possible',
+        'confirmed_manually',
+        'confirmed_at',
+        'confirmed_by',
         'metadata',
         'payable_type',
         'payable_id',
     ];
 
     protected $casts = [
-        'amount'   => 'decimal:2',
-        'metadata' => 'array',
+        'amount'         => 'decimal:2',
+        'verified_amount' => 'decimal:2',
+        'verified_date'  => 'datetime',
+        'confirmed_at'   => 'datetime',
+        'metadata'       => 'array',
+        'retry_possible' => 'boolean',
+        'confirmed_manually' => 'boolean',
     ];
 
     // ---------------------------------------------------------------
@@ -122,5 +136,61 @@ class PaynexusPayment extends Model
         ]));
 
         return $this;
+    }
+
+    /**
+     * Mark the payment as verified with provider data.
+     */
+    public function markVerified(
+        ?float $verifiedAmount = null,
+        ?string $verifiedPhone = null,
+        ?string $verificationMethod = null
+    ): self {
+        $this->update(array_filter([
+            'verified_amount'     => $verifiedAmount,
+            'verified_phone'      => $verifiedPhone,
+            'verified_date'        => now(),
+            'verification_method'  => $verificationMethod,
+        ]));
+
+        return $this;
+    }
+
+    /**
+     * Mark the payment as manually confirmed.
+     */
+    public function markManuallyConfirmed(string $confirmedBy): self
+    {
+        $this->update([
+            'confirmed_manually' => true,
+            'confirmed_at'       => now(),
+            'confirmed_by'       => $confirmedBy,
+        ]);
+
+        return $this;
+    }
+
+    /**
+     * Check if payment can be retried.
+     */
+    public function canRetry(): bool
+    {
+        return $this->retry_possible && $this->isFailed();
+    }
+
+    /**
+     * Check if payment is verified.
+     */
+    public function isVerified(): bool
+    {
+        return !empty($this->verified_date);
+    }
+
+    /**
+     * Check if payment was manually confirmed.
+     */
+    public function isManuallyConfirmed(): bool
+    {
+        return $this->confirmed_manually;
     }
 }
