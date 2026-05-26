@@ -49,6 +49,7 @@ return new class extends Migration
 
             // Extra data
             $table->json('metadata')->nullable();
+            $table->string('idempotency_key')->nullable()->unique();
 
             $table->timestamps();
         });

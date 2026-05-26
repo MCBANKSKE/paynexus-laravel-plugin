@@ -40,7 +40,6 @@ public function initiatePayment(Request $request)
     $result = PayNexus::initiatePayment([
         'amount' => 1500,
         'phone' => '254712345678',
-        'account_reference' => 'ORDER-123',
         'description' => 'Payment for order #123',
     ]);
 
@@ -129,7 +128,6 @@ class CheckoutController extends Controller
         $result = PayNexus::initiatePayment([
             'amount' => $order->total,
             'phone' => $request->phone,
-            'account_reference' => $order->order_number,
             'description' => "Payment for {$order->order_number}",
         ]);
 
@@ -269,7 +267,6 @@ public function renew(Request $request)
     $result = PayNexus::initiatePayment([
         'amount' => 1000,
         'phone' => $request->user()->phone,
-        'account_reference' => "SUB-{$subscription->id}",
         'description' => 'Subscription renewal',
     ]);
 
@@ -431,7 +428,6 @@ test('payment can be initiated', function () {
     $result = PayNexus::initiatePayment([
         'amount' => 1000,
         'phone' => '254712345678',
-        'account_reference' => 'TEST',
     ]);
 
     expect($result['success'])->toBeTrue();
@@ -446,7 +442,6 @@ try {
     $result = PayNexus::initiatePayment([
         'amount' => 1000,
         'phone' => '254712345678',
-        'account_reference' => 'TEST',
     ]);
 
     if (!$result['success']) {

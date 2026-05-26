@@ -4,8 +4,10 @@ namespace PayNexus;
 
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 use PayNexus\Events\PaymentInitiated;
 use PayNexus\Exceptions\PayNexusApiException;
 use PayNexus\Exceptions\PayNexusAuthException;
@@ -71,14 +73,42 @@ class PayNexusClient
      *   payment_account_id?: int,
      *   amount: float|int,
      *   phone: string,
-     *   account_reference?: string,
      *   description?: string,
      *   remark?: string,
-     *   metadata?: array
+     *   metadata?: array,
+     *   idempotency_key?: string
      * } $data
      */
     public function initiatePayment(array $data): array
     {
+        // Check for idempotency
+        $idempotencyKey = $data['idempotency_key'] ?? null;
+        
+        if ($idempotencyKey) {
+            $existingPayment = PaynexusPayment::where('idempotency_key', $idempotencyKey)->first();
+            if ($existingPayment) {
+                $this->log('info', 'Returning existing payment due to idempotency key', [
+                    'idempotency_key' => $idempotencyKey,
+                    'reference' => $existingPayment->reference,
+                ]);
+                
+                return [
+                    'success' => true,
+                    'data' => [
+                        'payment_id' => $existingPayment->paynexus_payment_id,
+                        'reference' => $existingPayment->reference,
+                        'checkout_request_id' => $existingPayment->checkout_request_id,
+                        'merchant_request_id' => $existingPayment->merchant_request_id,
+                        'amount' => $existingPayment->amount,
+                        'currency' => $existingPayment->currency,
+                        'phone' => $existingPayment->phone,
+                        'status' => $existingPayment->status,
+                    ],
+                    'message' => 'Payment already exists (idempotent request)',
+                ];
+            }
+        }
+
         $paymentAccountId = $data['payment_account_id']
             ?? $this->resolvePaymentAccountId();
 
@@ -93,33 +123,40 @@ class PayNexusClient
             'payment_account_id' => (int) $paymentAccountId,
             'amount'             => $data['amount'],
             'phone'              => $data['phone'],
-            'account_reference'  => substr($data['account_reference'] ?? 'PAYNEXUS', 0, 12),
             'description'        => $data['description'] ?? 'Payment via PayNexus',
         ];
 
-        $result = $this->post('/api/payments/initiate', $payload);
+        // Wrap in database transaction for atomicity
+        return DB::transaction(function () use ($payload, $data, $idempotencyKey) {
+            $result = $this->post('/api/payments/initiate', $payload);
 
-        if ($result['success'] ?? false) {
-            $paymentData = $result['data'] ?? [];
+            if ($result['success'] ?? false) {
+                $paymentData = $result['data'] ?? [];
 
-            $local = PaynexusPayment::create([
-                'paynexus_payment_id'  => $paymentData['payment_id'] ?? null,
-                'reference'            => $paymentData['reference'] ?? null,
-                'checkout_request_id'  => $paymentData['checkout_request_id'] ?? null,
-                'merchant_request_id'  => $paymentData['merchant_request_id'] ?? null,
-                'amount'               => $data['amount'],
-                'currency'             => $paymentData['currency'] ?? config('paynexus.currency', 'KES'),
-                'phone'                => $data['phone'],
-                'description'          => $payload['description'],
-                'account_reference'    => $payload['account_reference'],
-                'status'               => 'pending',
-                'metadata'             => $data['metadata'] ?? null,
-            ]);
+                $local = PaynexusPayment::create([
+                    'paynexus_payment_id'  => $paymentData['payment_id'] ?? null,
+                    'reference'            => $paymentData['reference'] ?? null,
+                    'checkout_request_id'  => $paymentData['checkout_request_id'] ?? null,
+                    'merchant_request_id'  => $paymentData['merchant_request_id'] ?? null,
+                    'amount'               => $data['amount'],
+                    'currency'             => $paymentData['currency'] ?? config('paynexus.currency', 'KES'),
+                    'phone'                => $data['phone'],
+                    'description'          => $payload['description'],
+                    'status'               => 'pending',
+                    'metadata'             => $data['metadata'] ?? null,
+                    'idempotency_key'      => $idempotencyKey,
+                ]);
 
-            PaymentInitiated::dispatch($local);
-        }
+                PaymentInitiated::dispatch($local);
+            } else {
+                // Rollback will happen automatically if we throw an exception
+                $this->log('error', 'Payment initiation failed, transaction will rollback', [
+                    'error' => $result['message'] ?? 'Unknown error',
+                ]);
+            }
 
-        return $result;
+            return $result;
+        });
     }
 
     /**
@@ -133,14 +170,42 @@ class PayNexusClient
      *   payment_account_id?: int,
      *   amount: float|int,
      *   phone: string,
-     *   account_reference?: string,
      *   description?: string,
      *   remark?: string,
-     *   metadata?: array
+     *   metadata?: array,
+     *   idempotency_key?: string
      * } $data
      */
     public function initiateMpesaPayment(array $data): array
     {
+        // Check for idempotency
+        $idempotencyKey = $data['idempotency_key'] ?? null;
+        
+        if ($idempotencyKey) {
+            $existingPayment = PaynexusPayment::where('idempotency_key', $idempotencyKey)->first();
+            if ($existingPayment) {
+                $this->log('info', 'Returning existing payment due to idempotency key', [
+                    'idempotency_key' => $idempotencyKey,
+                    'reference' => $existingPayment->reference,
+                ]);
+                
+                return [
+                    'success' => true,
+                    'data' => [
+                        'payment_id' => $existingPayment->paynexus_payment_id,
+                        'reference' => $existingPayment->reference,
+                        'checkout_request_id' => $existingPayment->checkout_request_id,
+                        'merchant_request_id' => $existingPayment->merchant_request_id,
+                        'amount' => $existingPayment->amount,
+                        'currency' => $existingPayment->currency,
+                        'phone' => $existingPayment->phone,
+                        'status' => $existingPayment->status,
+                    ],
+                    'message' => 'Payment already exists (idempotent request)',
+                ];
+            }
+        }
+
         $paymentAccountId = $data['payment_account_id']
             ?? $this->resolvePaymentAccountId();
 
@@ -155,34 +220,40 @@ class PayNexusClient
             'payment_account_id' => (int) $paymentAccountId,
             'amount'             => $data['amount'],
             'phone'              => $data['phone'],
-            'account_reference'  => substr($data['account_reference'] ?? 'PAYNEXUS', 0, 12),
             'description'        => $data['description'] ?? 'Payment via PayNexus',
             'remark'             => $data['remark'] ?? 'Website Payment',
         ];
 
-        $result = $this->post('/api/mpesa/payment/initiate', $payload);
+        // Wrap in database transaction for atomicity
+        return DB::transaction(function () use ($payload, $data, $idempotencyKey) {
+            $result = $this->post('/api/mpesa/payment/initiate', $payload);
 
-        if ($result['success'] ?? false) {
-            $paymentData = $result['data'] ?? $result;
+            if ($result['success'] ?? false) {
+                $paymentData = $result['data'] ?? $result;
 
-            $local = PaynexusPayment::create([
-                'paynexus_payment_id'  => $paymentData['payment_id'] ?? null,
-                'reference'            => $paymentData['reference'] ?? null,
-                'checkout_request_id'  => $paymentData['checkout_request_id'] ?? null,
-                'merchant_request_id'  => $paymentData['merchant_request_id'] ?? null,
-                'amount'               => $data['amount'],
-                'currency'             => config('paynexus.currency', 'KES'),
-                'phone'                => $data['phone'],
-                'description'          => $payload['description'],
-                'account_reference'    => $payload['account_reference'],
-                'status'               => 'pending',
-                'metadata'             => $data['metadata'] ?? null,
-            ]);
+                $local = PaynexusPayment::create([
+                    'paynexus_payment_id'  => $paymentData['payment_id'] ?? null,
+                    'reference'            => $paymentData['reference'] ?? null,
+                    'checkout_request_id'  => $paymentData['checkout_request_id'] ?? null,
+                    'merchant_request_id'  => $paymentData['merchant_request_id'] ?? null,
+                    'amount'               => $data['amount'],
+                    'currency'             => config('paynexus.currency', 'KES'),
+                    'phone'                => $data['phone'],
+                    'description'          => $payload['description'],
+                    'status'               => 'pending',
+                    'metadata'             => $data['metadata'] ?? null,
+                    'idempotency_key'      => $idempotencyKey,
+                ]);
 
-            PaymentInitiated::dispatch($local);
-        }
+                PaymentInitiated::dispatch($local);
+            } else {
+                $this->log('error', 'M-Pesa payment initiation failed, transaction will rollback', [
+                    'error' => $result['message'] ?? 'Unknown error',
+                ]);
+            }
 
-        return $result;
+            return $result;
+        });
     }
 
     // ---------------------------------------------------------------

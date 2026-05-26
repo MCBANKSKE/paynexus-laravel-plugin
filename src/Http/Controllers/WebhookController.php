@@ -8,6 +8,7 @@ use Illuminate\Routing\Controller;
 use Illuminate\Support\Facades\Log;
 use PayNexus\Events\PaymentCompleted;
 use PayNexus\Events\PaymentFailed;
+use PayNexus\Jobs\ProcessPayNexusWebhook;
 use PayNexus\Models\PaynexusPayment;
 
 class WebhookController extends Controller
@@ -49,6 +50,24 @@ class WebhookController extends Controller
         $event = $payload['event'] ?? $payload['status'] ?? 'unknown';
         $data  = $payload['data'] ?? $payload;
 
+        // Dispatch to queue if enabled, otherwise process synchronously
+        if (config('paynexus.queue.webhooks', false)) {
+            $queue = config('paynexus.queue.queue', 'default');
+            $connection = config('paynexus.queue.connection', 'default');
+
+            ProcessPayNexusWebhook::dispatch($payload, $event, $data)
+                ->onConnection($connection)
+                ->onQueue($queue);
+
+            Log::info('[PayNexus Webhook] Dispatched to queue', [
+                'event' => $event,
+                'queue' => $queue,
+            ]);
+
+            return response()->json(['received' => true, 'queued' => true]);
+        }
+
+        // Synchronous processing (backwards compatible)
         $reference         = $data['reference'] ?? null;
         $checkoutRequestId = $data['checkout_request_id'] ?? null;
         $paymentId         = $data['payment_id'] ?? null;

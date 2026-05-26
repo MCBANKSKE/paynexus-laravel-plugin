@@ -35,6 +35,7 @@ class PaynexusPayment extends Model
         'metadata',
         'payable_type',
         'payable_id',
+        'idempotency_key',
     ];
 
     protected $casts = [

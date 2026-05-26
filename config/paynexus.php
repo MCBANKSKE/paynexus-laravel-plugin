@@ -90,4 +90,34 @@ return [
     |
     */
     'log_channel' => env('PAYNEXUS_LOG_CHANNEL'),
+
+    /*
+    |--------------------------------------------------------------------------
+    | Queue Configuration
+    |--------------------------------------------------------------------------
+    |
+    | Configure queue settings for webhook processing. When enabled,
+    | webhooks will be processed asynchronously via Laravel queues.
+    |
+    */
+    'queue' => [
+        'webhooks' => env('PAYNEXUS_QUEUE_WEBHOOKS', false),
+        'connection' => env('PAYNEXUS_QUEUE_CONNECTION', 'default'),
+        'queue' => env('PAYNEXUS_QUEUE_NAME', 'default'),
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Retry Configuration
+    |--------------------------------------------------------------------------
+    |
+    | Configure retry behavior for webhook jobs. Supports different
+    | backoff strategies: linear, exponential, or constant.
+    |
+    */
+    'retry' => [
+        'webhook_max_attempts' => env('PAYNEXUS_WEBHOOK_MAX_ATTEMPTS', 3),
+        'webhook_backoff' => env('PAYNEXUS_WEBHOOK_BACKOFF', 'exponential'),
+        'webhook_base_delay' => env('PAYNEXUS_WEBHOOK_BASE_DELAY', 1000),
+    ],
 ];

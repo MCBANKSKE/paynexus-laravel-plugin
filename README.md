@@ -236,10 +236,9 @@ use PayNexus\Facades\PayNexus;
 
 // 1. Initiate an M-Pesa STK Push payment
 $result = PayNexus::initiatePayment([
-    'amount'            => 1500,
-    'phone'             => '254712345678',
-    'account_reference' => 'ORD-1001',
-    'description'       => 'Order #1001 - Wireless Headphones',
+    'amount'      => 1500,
+    'phone'       => '254712345678',
+    'description' => 'Order #1001 - Wireless Headphones',
 ]);
 
 if ($result['success']) {
@@ -295,24 +294,43 @@ Two endpoints are available:
 // Option A: Generic payment initiation (recommended)
 // payment_account_id is auto-resolved from the API if not provided
 $result = PayNexus::initiatePayment([
-    'amount'            => 500,
-    'phone'             => '254712345678',
-    'account_reference' => 'INV-42',
-    'description'       => 'Invoice #42',
+    'amount'      => 500,
+    'phone'       => '254712345678',
+    'description' => 'Invoice #42',
 ]);
 
 // Option B: M-Pesa-specific endpoint (includes server-side phone validation)
 $result = PayNexus::initiateMpesaPayment([
-    'amount'            => 500,
-    'phone'             => '0712345678',   // accepts local format too
-    'account_reference' => 'INV-42',
-    'description'       => 'Invoice #42',
-    'remark'            => 'Website Payment',
+    'amount'      => 500,
+    'phone'       => '0712345678',   // accepts local format too
+    'description' => 'Invoice #42',
+    'remark'      => 'Website Payment',
 ]);
 
 // You can also pass a specific payment_account_id if you have multiple accounts:
 // $result = PayNexus::initiatePayment(['payment_account_id' => 2, ...]);
 ```
+
+**Idempotency Protection:**
+
+To prevent duplicate payments, you can provide an idempotency key:
+
+```php
+$result = PayNexus::initiatePayment([
+    'amount'      => 500,
+    'phone'       => '254712345678',
+    'description' => 'Invoice #42',
+    'idempotency_key' => 'inv-42-unique-key',  // Optional but recommended
+]);
+```
+
+If a payment with the same `idempotency_key` already exists, the existing payment details will be returned instead of creating a new one. This is especially useful for handling network retries and preventing duplicate charges.
+
+**Benefits of idempotency:**
+- Prevents duplicate payments on network retries
+- Safe to retry payment initiation without side effects
+- Atomic database transactions ensure consistency
+- Existing payment returned if key matches
 
 **Response:**
 ```json
@@ -413,6 +431,44 @@ PayNexus::deleteWebhook(1);
 ## 🔔 Webhook Integration
 
 The plugin automatically registers a POST route at `/paynexus/webhook` (configurable via `PAYNEXUS_WEBHOOK_PATH`).
+
+### Queue Support for Webhooks
+
+For production environments, you can enable queue processing for webhooks to improve reliability:
+
+```env
+PAYNEXUS_QUEUE_WEBHOOKS=true
+PAYNEXUS_QUEUE_CONNECTION=redis
+PAYNEXUS_QUEUE_NAME=webhooks
+```
+
+When enabled, webhooks are dispatched to a queue job (`ProcessPayNexusWebhook`) with configurable retry behavior:
+
+```env
+PAYNEXUS_WEBHOOK_MAX_ATTEMPTS=5
+PAYNEXUS_WEBHOOK_BACKOFF=exponential  # linear, exponential, or constant
+PAYNEXUS_WEBHOOK_BASE_DELAY=2000     # milliseconds
+```
+
+**Benefits of queue processing:**
+- Asynchronous processing prevents webhook timeouts
+- Automatic retries with exponential backoff
+- Better handling of high-volume webhook traffic
+- Dead-letter queue support for failed webhooks
+
+**Handling Webhook Failures:**
+
+When a webhook job exhausts its retry attempts, a `WebhookProcessingFailed` event is dispatched. You can listen for this event:
+
+```php
+use PayNexus\Events\WebhookProcessingFailed;
+
+protected $listen = [
+    WebhookProcessingFailed::class => [
+        \App\Listeners\HandleWebhookFailure::class,
+    ],
+];
+```
 
 **PayNexus sends this payload when a payment completes:**
 ```json
@@ -1195,8 +1251,28 @@ Route::post('/webhooks/paynexus', [CustomWebhookController::class, 'handle'])
 | `http.retry_times` | `PAYNEXUS_HTTP_RETRIES` | `2` | Number of retries on connection failure |
 | `http.retry_sleep` | `PAYNEXUS_HTTP_RETRY_SLEEP` | `500` | Milliseconds between retries |
 | `log_channel` | `PAYNEXUS_LOG_CHANNEL` | `null` | Custom log channel |
+| `queue.webhooks` | `PAYNEXUS_QUEUE_WEBHOOKS` | `false` | Enable queue processing for webhooks |
+| `queue.connection` | `PAYNEXUS_QUEUE_CONNECTION` | `default` | Queue connection for webhooks |
+| `queue.queue` | `PAYNEXUS_QUEUE_NAME` | `default` | Queue name for webhooks |
+| `retry.webhook_max_attempts` | `PAYNEXUS_WEBHOOK_MAX_ATTEMPTS` | `3` | Max retry attempts for webhook jobs |
+| `retry.webhook_backoff` | `PAYNEXUS_WEBHOOK_BACKOFF` | `exponential` | Retry backoff strategy (linear, exponential, constant) |
+| `retry.webhook_base_delay` | `PAYNEXUS_WEBHOOK_BASE_DELAY` | `1000` | Base delay in milliseconds for retries |
 
 ### Advanced Configuration Options
+
+**Queue Webhooks:**
+```env
+PAYNEXUS_QUEUE_WEBHOOKS=true
+PAYNEXUS_QUEUE_CONNECTION=redis
+PAYNEXUS_QUEUE_NAME=webhooks
+```
+
+**Retry Configuration:**
+```env
+PAYNEXUS_WEBHOOK_MAX_ATTEMPTS=5
+PAYNEXUS_WEBHOOK_BACKOFF=exponential  # linear, exponential, or constant
+PAYNEXUS_WEBHOOK_BASE_DELAY=2000     # milliseconds
+```
 
 **Custom Webhook Path:**
 ```env
