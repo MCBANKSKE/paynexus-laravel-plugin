@@ -546,6 +546,34 @@ class PayNexusClient
         return $this->post('/api/checkout/sessions', $data);
     }
 
+    /**
+     * Create a hosted payment page and return the redirect URL.
+     *
+     * This is a convenience wrapper around createCheckoutSession() that
+     * returns just the hosted checkout URL for easy redirects.
+     *
+     * @return string The hosted payment page URL
+     * @throws \RuntimeException If the checkout session creation fails
+     */
+    public function paymentPage(array $data): string
+    {
+        $result = $this->createCheckoutSession($data);
+
+        if (!($result['success'] ?? false)) {
+            throw new \RuntimeException(
+                $result['message'] ?? 'Failed to create payment page'
+            );
+        }
+
+        $checkoutUrl = $result['data']['checkout_url'] ?? null;
+
+        if (!$checkoutUrl) {
+            throw new \RuntimeException('Payment page URL not found in response');
+        }
+
+        return $checkoutUrl;
+    }
+
     // ---------------------------------------------------------------
     //  Internal helpers
     // ---------------------------------------------------------------

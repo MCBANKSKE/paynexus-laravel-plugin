@@ -1,5 +1,6 @@
 {
     "name": "paynexus/laravel-paynexus",
+    "version": "2.1.0",
     "description": "Laravel SDK for the PayNexus payment orchestration platform. Accept M-Pesa STK Push payments, track payment status in real time, and keep local payment records synchronized with PayNexus.",
     "keywords": [
         "laravel",

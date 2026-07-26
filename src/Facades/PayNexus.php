@@ -24,6 +24,17 @@ use PayNexus\PayNexusClient;
  * @method static bool  verifyWebhookSignature(string $payload, string $signature, ?string $secret = null)
  * @method static array validatePhone(string $phone)
  * @method static array listApiKeys()
+ * @method static array createInvoice(array $data)
+ * @method static array getInvoice(int $id)
+ * @method static array listInvoices(array $filters = [])
+ * @method static array updateInvoice(int $id, array $data)
+ * @method static array deleteInvoice(int $id)
+ * @method static array sendInvoice(int $id)
+ * @method static array getReceipt(int $id)
+ * @method static array listReceipts(array $filters = [])
+ * @method static array resendReceipt(int $id)
+ * @method static array createCheckoutSession(array $data)
+ * @method static string paymentPage(array $data)
  *
  * @see \PayNexus\PayNexusClient
  */

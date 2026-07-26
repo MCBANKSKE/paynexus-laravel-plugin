@@ -6,10 +6,16 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
 use Illuminate\Support\Facades\Log;
+use PayNexus\Events\CheckoutSessionCompleted;
+use PayNexus\Events\InvoicePaid;
 use PayNexus\Events\PaymentCompleted;
 use PayNexus\Events\PaymentFailed;
+use PayNexus\Events\ReceiptSent;
 use PayNexus\Jobs\ProcessPayNexusWebhook;
+use PayNexus\Models\PaynexusCheckoutSession;
+use PayNexus\Models\PaynexusInvoice;
 use PayNexus\Models\PaynexusPayment;
+use PayNexus\Models\PaynexusReceipt;
 
 class WebhookController extends Controller
 {
@@ -126,6 +132,9 @@ class WebhookController extends Controller
         match (true) {
             in_array($event, ['payment.completed', 'completed']) => $this->handleCompleted($local, $data),
             in_array($event, ['payment.failed', 'failed'])       => $this->handleFailed($local, $data),
+            in_array($event, ['invoice.paid'])                   => $this->handleInvoicePaid($data),
+            in_array($event, ['receipt.sent'])                    => $this->handleReceiptSent($data),
+            in_array($event, ['checkout.completed'])              => $this->handleCheckoutCompleted($data),
             default => null,
         };
 
@@ -158,7 +167,114 @@ class WebhookController extends Controller
 
         PaymentFailed::dispatch($payment->fresh(), $data, $reason);
     }
-    
+
+    protected function handleInvoicePaid(array $data): void
+    {
+        $invoiceId = $data['invoice_id'] ?? $data['id'] ?? null;
+
+        if (!$invoiceId) {
+            Log::warning('[PayNexus Webhook] Invoice paid event missing invoice_id', [
+                'data' => $data,
+            ]);
+            return;
+        }
+
+        $invoice = PaynexusInvoice::where('paynexus_invoice_id', $invoiceId)->first();
+
+        if (!$invoice) {
+            $invoice = PaynexusInvoice::create([
+                'paynexus_invoice_id' => $invoiceId,
+                'invoice_number'      => $data['invoice_number'] ?? null,
+                'reference'           => $data['reference'] ?? null,
+                'status'              => 'paid',
+                'amount'              => $data['amount'] ?? 0,
+                'currency'            => $data['currency'] ?? 'KES',
+                'customer_name'       => $data['customer_name'] ?? null,
+                'customer_email'      => $data['customer_email'] ?? null,
+                'customer_phone'      => $data['customer_phone'] ?? null,
+                'line_items'          => $data['line_items'] ?? null,
+                'metadata'            => $data['metadata'] ?? null,
+            ]);
+        } else {
+            $invoice->update([
+                'status' => 'paid',
+            ]);
+        }
+
+        InvoicePaid::dispatch($invoice->fresh(), $data);
+    }
+
+    protected function handleReceiptSent(array $data): void
+    {
+        $receiptId = $data['receipt_id'] ?? $data['id'] ?? null;
+
+        if (!$receiptId) {
+            Log::warning('[PayNexus Webhook] Receipt sent event missing receipt_id', [
+                'data' => $data,
+            ]);
+            return;
+        }
+
+        $receipt = PaynexusReceipt::where('paynexus_receipt_id', $receiptId)->first();
+
+        if (!$receipt) {
+            $receipt = PaynexusReceipt::create([
+                'paynexus_receipt_id' => $receiptId,
+                'receipt_number'      => $data['receipt_number'] ?? null,
+                'reference'           => $data['reference'] ?? null,
+                'payment_id'          => $data['payment_id'] ?? null,
+                'amount'              => $data['amount'] ?? 0,
+                'currency'            => $data['currency'] ?? 'KES',
+                'transaction_id'      => $data['transaction_id'] ?? null,
+                'customer_name'       => $data['customer_name'] ?? null,
+                'customer_email'      => $data['customer_email'] ?? null,
+                'items'               => $data['items'] ?? null,
+                'metadata'            => $data['metadata'] ?? null,
+            ]);
+        }
+
+        $receipt->update([
+            'sent_at' => now(),
+        ]);
+
+        ReceiptSent::dispatch($receipt->fresh(), $data);
+    }
+
+    protected function handleCheckoutCompleted(array $data): void
+    {
+        $sessionId = $data['session_id'] ?? $data['id'] ?? null;
+
+        if (!$sessionId) {
+            Log::warning('[PayNexus Webhook] Checkout completed event missing session_id', [
+                'data' => $data,
+            ]);
+            return;
+        }
+
+        $session = PaynexusCheckoutSession::where('paynexus_session_id', $sessionId)->first();
+
+        if (!$session) {
+            $session = PaynexusCheckoutSession::create([
+                'paynexus_session_id' => $sessionId,
+                'session_id'          => $data['session_id'] ?? null,
+                'reference'           => $data['reference'] ?? null,
+                'status'              => 'completed',
+                'amount'              => $data['amount'] ?? 0,
+                'currency'            => $data['currency'] ?? 'KES',
+                'customer_email'      => $data['customer_email'] ?? null,
+                'customer_phone'      => $data['customer_phone'] ?? null,
+                'customer_name'       => $data['customer_name'] ?? null,
+                'metadata'            => $data['metadata'] ?? null,
+            ]);
+        } else {
+            $session->update([
+                'status' => 'completed',
+            ]);
+        }
+
+        CheckoutSessionCompleted::dispatch($session->fresh(), $data);
+    }
+
     /**
      * Verify webhook signature.
      */
