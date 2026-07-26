@@ -320,6 +320,202 @@ public function confirmPayment(Request $request, $id)
 }
 ```
 
+## Invoice Management
+
+### Creating Invoices
+
+```php
+use PayNexus\Facades\PayNexus;
+use PayNexus\Models\PaynexusInvoice;
+
+// Create an invoice
+$invoice = PayNexus::createInvoice([
+    'customer_name' => 'John Doe',
+    'customer_email' => 'john@example.com',
+    'customer_phone' => '254712345678',
+    'amount' => 5000.00,
+    'tax_amount' => 750.00,
+    'total_amount' => 5750.00,
+    'due_date' => now()->addDays(30),
+    'line_items' => [
+        [
+            'description' => 'Web Development Services',
+            'quantity' => 1,
+            'unit_price' => 5000.00,
+            'total' => 5000.00,
+        ],
+    ],
+    'notes' => 'Payment due within 30 days',
+    'reference' => 'INV-2026-001',
+]);
+
+if ($invoice['success']) {
+    $localInvoice = PaynexusInvoice::create([
+        'paynexus_invoice_id' => $invoice['data']['id'],
+        'invoice_number' => $invoice['data']['invoice_number'],
+        'reference' => $invoice['data']['reference'],
+        'status' => 'pending',
+        'amount' => $invoice['data']['amount'],
+        'currency' => $invoice['data']['currency'],
+        'tax_amount' => $invoice['data']['tax_amount'],
+        'total_amount' => $invoice['data']['total_amount'],
+        'due_date' => $invoice['data']['due_date'],
+        'customer_name' => $invoice['data']['customer_name'],
+        'customer_email' => $invoice['data']['customer_email'],
+        'customer_phone' => $invoice['data']['customer_phone'],
+        'line_items' => $invoice['data']['line_items'],
+        'metadata' => $invoice['data']['metadata'] ?? null,
+    ]);
+}
+```
+
+### Sending Invoices
+
+```php
+// Send invoice to customer
+$result = PayNexus::sendInvoice($localInvoice->paynexus_invoice_id);
+
+if ($result['success']) {
+    $localInvoice->markAsSent();
+}
+```
+
+### Listing Invoices
+
+```php
+// List all invoices
+$invoices = PayNexus::listInvoices([
+    'status' => 'pending',
+    'from_date' => '2026-01-01',
+    'to_date' => '2026-12-31',
+]);
+
+// Or use the local model
+$pendingInvoices = PaynexusInvoice::pending()->get();
+$sentInvoices = PaynexusInvoice::sent()->get();
+$paidInvoices = PaynexusInvoice::paid()->get();
+```
+
+### Updating Invoices
+
+```php
+// Update invoice
+$result = PayNexus::updateInvoice($localInvoice->paynexus_invoice_id, [
+    'status' => 'sent',
+    'notes' => 'Updated notes',
+]);
+```
+
+## Receipt Management
+
+### Viewing Receipts
+
+```php
+use PayNexus\Facades\PayNexus;
+use PayNexus\Models\PaynexusReceipt;
+
+// Get receipt details
+$receipt = PayNexus::getReceipt($receiptId);
+
+if ($receipt['success']) {
+    $localReceipt = PaynexusReceipt::create([
+        'paynexus_receipt_id' => $receipt['data']['id'],
+        'receipt_number' => $receipt['data']['receipt_number'],
+        'reference' => $receipt['data']['reference'],
+        'payment_id' => $receipt['data']['payment_id'],
+        'amount' => $receipt['data']['amount'],
+        'currency' => $receipt['data']['currency'],
+        'transaction_id' => $receipt['data']['transaction_id'],
+        'customer_name' => $receipt['data']['customer_name'],
+        'customer_email' => $receipt['data']['customer_email'],
+        'items' => $receipt['data']['items'],
+    ]);
+}
+```
+
+### Listing Receipts
+
+```php
+// List all receipts
+$receipts = PayNexus::listReceipts([
+    'payment_id' => 123,
+    'from_date' => '2026-01-01',
+]);
+
+// Or use the local model
+$receiptsForPayment = PaynexusReceipt::forPayment(123)->get();
+```
+
+### Resending Receipts
+
+```php
+// Resend receipt to customer
+$result = PayNexus::resendReceipt($receiptId);
+
+if ($result['success']) {
+    $localReceipt->markAsSent();
+}
+```
+
+## Checkout Sessions
+
+### Creating a Checkout Session
+
+```php
+use PayNexus\Facades\PayNexus;
+use PayNexus\Models\PaynexusCheckoutSession;
+
+// Create checkout session
+$session = PayNexus::createCheckoutSession([
+    'amount' => 2500.00,
+    'currency' => 'KES',
+    'customer_email' => 'customer@example.com',
+    'customer_phone' => '254712345678',
+    'customer_name' => 'Jane Doe',
+    'success_url' => 'https://yourapp.com/payment/success',
+    'cancel_url' => 'https://yourapp.com/payment/cancelled',
+    'metadata' => [
+        'order_id' => 123,
+        'user_id' => 456,
+    ],
+]);
+
+if ($session['success']) {
+    // Save local record
+    $localSession = PaynexusCheckoutSession::create([
+        'paynexus_session_id' => $session['data']['id'],
+        'session_id' => $session['data']['session_id'],
+        'reference' => $session['data']['reference'],
+        'status' => 'active',
+        'amount' => $session['data']['amount'],
+        'currency' => $session['data']['currency'],
+        'customer_email' => $session['data']['customer_email'],
+        'customer_phone' => $session['data']['customer_phone'],
+        'customer_name' => $session['data']['customer_name'],
+        'success_url' => $session['data']['success_url'],
+        'cancel_url' => $session['data']['cancel_url'],
+        'metadata' => $session['data']['metadata'] ?? null,
+        'expires_at' => $session['data']['expires_at'],
+    ]);
+
+    // Redirect customer to checkout page
+    return redirect($session['data']['checkout_url']);
+}
+```
+
+### Checking Session Status
+
+```php
+// Check session status
+$session = PaynexusCheckoutSession::where('session_id', $sessionId)->first();
+
+if ($session->isCompleted()) {
+    // Payment successful
+} elseif ($session->isExpired()) {
+    // Session expired, create new one
+}
+```
+
 ## Payment Status Polling (JavaScript)
 
 ```javascript

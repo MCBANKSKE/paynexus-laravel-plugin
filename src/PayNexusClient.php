@@ -148,14 +148,18 @@ class PayNexusClient
                 ]);
 
                 PaymentInitiated::dispatch($local);
-            } else {
-                // Rollback will happen automatically if we throw an exception
-                $this->log('error', 'Payment initiation failed, transaction will rollback', [
-                    'error' => $result['message'] ?? 'Unknown error',
-                ]);
+
+                return $result;
             }
 
-            return $result;
+            // Throw exception to trigger rollback
+            $this->log('error', 'Payment initiation failed, transaction will rollback', [
+                'error' => $result['message'] ?? 'Unknown error',
+            ]);
+
+            throw new \RuntimeException(
+                $result['message'] ?? 'Payment initiation failed'
+            );
         });
     }
 
@@ -246,13 +250,18 @@ class PayNexusClient
                 ]);
 
                 PaymentInitiated::dispatch($local);
-            } else {
-                $this->log('error', 'M-Pesa payment initiation failed, transaction will rollback', [
-                    'error' => $result['message'] ?? 'Unknown error',
-                ]);
+
+                return $result;
             }
 
-            return $result;
+            // Throw exception to trigger rollback
+            $this->log('error', 'M-Pesa payment initiation failed, transaction will rollback', [
+                'error' => $result['message'] ?? 'Unknown error',
+            ]);
+
+            throw new \RuntimeException(
+                $result['message'] ?? 'Payment initiation failed'
+            );
         });
     }
 
@@ -446,6 +455,98 @@ class PayNexusClient
     }
 
     // ---------------------------------------------------------------
+    //  Invoices
+    // ---------------------------------------------------------------
+
+    /**
+     * Create a new invoice.
+     */
+    public function createInvoice(array $data): array
+    {
+        return $this->post('/api/invoices', $data);
+    }
+
+    /**
+     * Get invoice details.
+     */
+    public function getInvoice(int $id): array
+    {
+        return $this->get("/api/invoices/{$id}");
+    }
+
+    /**
+     * List invoices with optional filters.
+     */
+    public function listInvoices(array $filters = []): array
+    {
+        return $this->get('/api/invoices', $filters);
+    }
+
+    /**
+     * Update an invoice.
+     */
+    public function updateInvoice(int $id, array $data): array
+    {
+        return $this->put("/api/invoices/{$id}", $data);
+    }
+
+    /**
+     * Delete an invoice.
+     */
+    public function deleteInvoice(int $id): array
+    {
+        return $this->delete("/api/invoices/{$id}");
+    }
+
+    /**
+     * Send an invoice to the customer.
+     */
+    public function sendInvoice(int $id): array
+    {
+        return $this->post("/api/invoices/{$id}/send");
+    }
+
+    // ---------------------------------------------------------------
+    //  Receipts
+    // ---------------------------------------------------------------
+
+    /**
+     * Get receipt details.
+     */
+    public function getReceipt(int $id): array
+    {
+        return $this->get("/api/receipts/{$id}");
+    }
+
+    /**
+     * List receipts with optional filters.
+     */
+    public function listReceipts(array $filters = []): array
+    {
+        return $this->get('/api/receipts', $filters);
+    }
+
+    /**
+     * Resend a receipt to the customer.
+     */
+    public function resendReceipt(int $id): array
+    {
+        return $this->post("/api/receipts/{$id}/resend");
+    }
+
+    // ---------------------------------------------------------------
+    //  Checkout Sessions
+    // ---------------------------------------------------------------
+
+    /**
+     * Create a checkout session.
+     */
+    public function createCheckoutSession(array $data): array
+    {
+        return $this->post('/api/checkout/sessions', $data);
+    }
+
+    // ---------------------------------------------------------------
     //  Internal helpers
     // ---------------------------------------------------------------
 
@@ -482,8 +583,8 @@ class PayNexusClient
         }
 
         $data = $result['data'] ?? $result;
-        $checkoutId = $data['provider_request_id']
-            ?? $data['checkout_request_id']
+        $checkoutId = $data['checkout_request_id']
+            ?? $data['provider_request_id']
             ?? null;
         $reference = $data['reference'] ?? null;
 

@@ -45,6 +45,33 @@ class WebhookController extends Controller
      */
     public function handle(Request $request): JsonResponse
     {
+        // Verify signature (defense in depth - middleware also checks this)
+        $signature = $request->header('X-PayNexus-Signature', '');
+        $secret = config('paynexus.webhook.secret');
+        
+        if ($secret && !$this->verifySignature($request->getContent(), $signature, $secret)) {
+            Log::warning('[PayNexus Webhook] Invalid signature', [
+                'signature' => $signature,
+                'ip' => $request->ip(),
+            ]);
+            
+            return response()->json(['error' => 'Invalid signature'], 403);
+        }
+        
+        // Verify timestamp (defense in depth - middleware also checks this)
+        $timestamp = $request->header('X-PayNexus-Timestamp');
+        if ($timestamp) {
+            $tolerance = (int) config('paynexus.webhook.tolerance', 300);
+            if (abs(time() - (int) $timestamp) > $tolerance) {
+                Log::warning('[PayNexus Webhook] Timestamp outside tolerance', [
+                    'timestamp' => $timestamp,
+                    'ip' => $request->ip(),
+                ]);
+                
+                return response()->json(['error' => 'Timestamp outside tolerance window'], 403);
+            }
+        }
+
         $payload = $request->all();
 
         $event = $payload['event'] ?? $payload['status'] ?? 'unknown';
@@ -130,6 +157,20 @@ class WebhookController extends Controller
         ]);
 
         PaymentFailed::dispatch($payment->fresh(), $data, $reason);
+    }
+    
+    /**
+     * Verify webhook signature.
+     */
+    protected function verifySignature(string $payload, string $signature, string $secret): bool
+    {
+        if (empty($signature)) {
+            return false;
+        }
+
+        $expected = hash_hmac('sha256', $payload, $secret);
+
+        return hash_equals($expected, $signature);
     }
 
     protected function findLocalPayment(?string $reference, ?string $checkoutRequestId, $paymentId): ?PaynexusPayment
