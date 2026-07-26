@@ -15,6 +15,8 @@ Accept M-Pesa payments in your Laravel app in **5 minutes**.
 composer require paynexus/laravel-paynexus
 ```
 
+> **⚠️ Note**: The official PayNexus documentation at `paynexus.co.ke/docs/laravel` shows an outdated package name (`paynexus/laravel`). The correct package name is `paynexus/laravel-paynexus`.
+
 ## Step 2: Configure (1 minute)
 
 Add to your `.env` file:

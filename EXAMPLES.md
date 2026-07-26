@@ -2,6 +2,8 @@
 
 This file provides practical examples for integrating the PayNexus Laravel plugin into your application.
 
+> **⚠️ Important**: The official PayNexus documentation at `paynexus.co.ke/docs/laravel` contains outdated information. The correct package name is `paynexus/laravel-paynexus` (not `paynexus/laravel`), and the base URL should be `https://paynexus.co.ke` without `/api` suffix. Always refer to this file and the main README for accurate instructions.
+
 ## Basic Integration
 
 ### 1. Installation

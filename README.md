@@ -29,6 +29,8 @@ PAYNEXUS_BASE_URL=https://paynexus.co.ke
 PAYNEXUS_WEBHOOK_SECRET=whsec_your_webhook_secret
 ```
 
+> **⚠️ Important**: The official PayNexus documentation at `paynexus.co.ke/docs/laravel` contains outdated information. Always refer to this README for accurate installation instructions. The correct package name is `paynexus/laravel-paynexus` (not `paynexus/laravel`), and the base URL should be `https://paynexus.co.ke` without `/api` suffix.
+
 ```bash
 php artisan vendor:publish --tag=paynexus-config
 php artisan vendor:publish --tag=paynexus-migrations
