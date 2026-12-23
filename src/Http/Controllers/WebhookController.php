@@ -280,13 +280,15 @@ class WebhookController extends Controller
      */
     protected function verifySignature(string $payload, string $signature, string $secret): bool
     {
-        if (empty($signature)) {
-            return false;
-        }
+        $request = request();
 
-        $expected = hash_hmac('sha256', $payload, $secret);
-
-        return hash_equals($expected, $signature);
+        return \PayNexus\Support\WebhookSignature::verify(
+            $payload,
+            $signature,
+            $secret,
+            $request->header('X-PayNexus-Signature-V2'),
+            $request->header('X-PayNexus-Timestamp'),
+        );
     }
 
     protected function findLocalPayment(?string $reference, ?string $checkoutRequestId, $paymentId): ?PaynexusPayment

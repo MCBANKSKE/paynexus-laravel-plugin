@@ -73,6 +73,9 @@ class PayNexusClient
      *   payment_account_id?: int,
      *   amount: float|int,
      *   phone: string,
+     *   country?: 'KE'|'UG'|'TZ',
+     *   provider?: 'mpesa'|'airtel'|'mtn'|'vodacom',
+     *   account_reference?: string,
      *   description?: string,
      *   remark?: string,
      *   metadata?: array,
@@ -109,22 +112,29 @@ class PayNexusClient
             }
         }
 
-        $paymentAccountId = $data['payment_account_id']
-            ?? $this->resolvePaymentAccountId();
+        // Kenya, Uganda and Tanzania: with a country/provider, PayNexus picks the
+        // matching payment account itself, so no account lookup is needed.
+        $multiCountry = !empty($data['country']) || !empty($data['provider']);
 
-        if (!$paymentAccountId) {
+        $paymentAccountId = $data['payment_account_id']
+            ?? ($multiCountry ? null : $this->resolvePaymentAccountId());
+
+        if (!$paymentAccountId && !$multiCountry) {
             return [
                 'success' => false,
-                'message' => 'No payment account found. Pass payment_account_id or ensure your merchant has at least one payment account configured in PayNexus.',
+                'message' => 'No payment account found. Pass payment_account_id, a country (KE, UG, TZ), or ensure your merchant has at least one payment account configured in PayNexus.',
             ];
         }
 
-        $payload = [
-            'payment_account_id' => (int) $paymentAccountId,
+        $payload = array_filter([
+            'payment_account_id' => $paymentAccountId ? (int) $paymentAccountId : null,
+            'country'            => isset($data['country']) ? strtoupper($data['country']) : null,
+            'provider'           => $data['provider'] ?? null,
             'amount'             => $data['amount'],
             'phone'              => $data['phone'],
             'description'        => $data['description'] ?? 'Payment via PayNexus',
-        ];
+            'account_reference'  => $data['account_reference'] ?? null,
+        ], fn ($v) => $v !== null);
 
         // Wrap in database transaction for atomicity
         return DB::transaction(function () use ($payload, $data, $idempotencyKey) {
@@ -415,17 +425,17 @@ class PayNexusClient
     /**
      * Verify a PayNexus webhook signature.
      */
-    public function verifyWebhookSignature(string $payload, string $signature, ?string $secret = null): bool
+    public function verifyWebhookSignature(string $payload, string $signature, ?string $secret = null, ?string $signatureV2 = null, ?string $timestamp = null): bool
     {
-        $secret = $secret ?? config('paynexus.webhook.secret');
+        return \PayNexus\Support\WebhookSignature::verify($payload, $signature, $secret ?? config('paynexus.webhook.secret'), $signatureV2, $timestamp);
+    }
 
-        if (empty($secret)) {
-            return false;
-        }
-
-        $expected = hash_hmac('sha256', $payload, $secret);
-
-        return hash_equals($expected, $signature);
+    /**
+     * Countries and providers PayNexus supports.
+     */
+    public function countries(): array
+    {
+        return $this->get('/api/countries');
     }
 
     // ---------------------------------------------------------------

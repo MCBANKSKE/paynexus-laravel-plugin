@@ -17,6 +17,23 @@ A powerful client SDK that connects your Laravel application to the PayNexus pay
 
 ---
 
+
+## Kenya, Uganda and Tanzania
+
+```php
+// Uganda, MTN MoMo
+PayNexus::initiatePayment(['country' => 'UG', 'provider' => 'mtn', 'amount' => 20000, 'phone' => '0772123456']);
+
+// Tanzania, Vodacom M-Pesa
+PayNexus::initiatePayment(['country' => 'TZ', 'amount' => 2500, 'phone' => '0754123456']);
+
+PayNexus::countries(); // supported countries and providers
+```
+
+Without `country`/`provider` the plugin works as before (M-Pesa Kenya).
+Webhook checks accept the `sha256=` prefix and the timestamp-bound
+`X-PayNexus-Signature-V2` header sent by PaynexusSystem.
+
 ## ⚡ Quick Start
 
 ```bash

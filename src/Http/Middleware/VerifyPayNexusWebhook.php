@@ -18,11 +18,15 @@ class VerifyPayNexusWebhook
             return $next($request);
         }
 
-        $signature = $request->header('X-PayNexus-Signature', '');
+        $valid = \PayNexus\Support\WebhookSignature::verify(
+            $request->getContent(),
+            (string) $request->header('X-PayNexus-Signature', ''),
+            $secret,
+            $request->header('X-PayNexus-Signature-V2'),
+            $request->header('X-PayNexus-Timestamp'),
+        );
 
-        $expected = hash_hmac('sha256', $request->getContent(), $secret);
-
-        if (!hash_equals($expected, $signature)) {
+        if (!$valid) {
             abort(403, 'Invalid PayNexus webhook signature.');
         }
 
